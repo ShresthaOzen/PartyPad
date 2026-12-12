@@ -370,6 +370,88 @@ function unitTests() {
       ok(`football Full team: 5-a-side matches finish, computer-only match scores (${aiGoals} goals), SWITCH and pass hand-over`);
     }
 
+    // ---------------- Kart Rush
+    {
+      const K = byId.kart;
+      const { BUILT } = K._test;
+      for (const [id, T] of Object.entries(BUILT)) {
+        const S = T.S, N = S.length;
+        for (let i = 0; i < N; i += 2) {
+          assert(S[i].x - T.width / 2 > 0 && S[i].x + T.width / 2 < 1600 && S[i].y - T.width / 2 > 0 && S[i].y + T.width / 2 < 900, `${id} stays inside the world`);
+          if (id === 'eight') continue; // the figure eight crosses itself on purpose
+          for (let j = i + 2; j < N; j += 2) {
+            if (Math.min(j - i, N - (j - i)) * 8 < T.width * 2.2) continue;
+            assert(Math.hypot(S[i].x - S[j].x, S[i].y - S[j].y) > T.width * 1.15, `${id}: track parts too close`);
+          }
+        }
+      }
+      // a human driven by the computer driver races 2 laps against 3 CPU karts on every track
+      for (const track of ['ring', 'pass', 'eight']) {
+        const { res } = simulate(K, 1, (game) => { game.drive(game.byId.get('p0'), 1 / 30); }, 400, { options: { track, laps: 2, cpu: 4, items: 'on' }, players: [{ id: 'p0', name: 'P0', char: 'drifter' }] });
+        assert(/^\d+(st|nd|rd|th) of 4 · \d+:\d\d\.\d$/.test(res[0].detail), res[0].detail);
+      }
+      // controls: GAS moves forward, stick steers, items fire, cutting across grass earns no progress
+      const c = fakeCtx(2, { options: { track: 'ring', laps: 3, cpu: 0, items: 'on' } });
+      const g = K.create(c);
+      g.start();
+      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.label), ['GAS', 'DRIFT', 'ITEM']);
+      while (g.phase === 'countdown') g.tick(1 / 30);
+      const car = g.byId.get('p0');
+      const d0 = car.dist;
+      g.input('p0', { b: 'gas', p: 1 });
+      for (let i = 0; i < 60; i++) { g.drive(g.byId.get('p1'), 1 / 30); g.tick(1 / 30); }
+      assert(car.dist > d0 + 150, 'gas drives along the track');
+      car.item = 'rocket';
+      g.input('p0', { b: 'item', p: 1 });
+      assert(!car.item && g.rockets.length === 1, 'item used');
+      const before = car.dist;
+      const far = g.T.S[(car.idx + Math.floor(g.T.S.length / 3)) % g.T.S.length];
+      car.x = far.x; car.y = far.y; // teleport = shortcut
+      g.tick(1 / 30); g.tick(1 / 30);
+      assert(car.dist - before < 60, 'shortcuts do not count as progress');
+      ok('kart: tracks are clean, CPU races finish on all 3 tracks, gas/items work, shortcuts earn nothing');
+    }
+
+    // ---------------- Brawl
+    {
+      const B = byId.fighter;
+      const fctx = (n, chars, opts) => ({
+        players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, color: '#fff', avatar: '🙂', team: i % 2, char: chars[i % chars.length] })),
+        options: Object.assign({ mode: 'ffa', wins: 2, cpu: 'normal' }, opts),
+        teams: opts && opts.mode === 'teams' ? { count: 2, names: ['Red', 'Blue'], colors: ['#f00', '#00f'] } : null,
+        isConnected: () => false, // everybody is computer-controlled in the simulation
+      });
+      for (const [n, chars, opts] of [[2, ['blaze', 'rocky'], {}], [2, ['kiko', 'kiko'], {}], [3, ['blaze', 'rocky', 'kiko'], {}], [4, ['blaze', 'kiko'], { mode: 'teams' }]]) {
+        const { res } = simulate(B, n, () => {}, 900, fctx(n, chars, opts));
+        assert(/^\d round/.test(res[0].detail), res[0].detail);
+      }
+      const solo = simulate(B, 1, () => {}, 900, fctx(1, ['blaze']));
+      assert.strictEqual(solo.res.length, 1, 'solo practice vs computer');
+      // moves: a jab chain connects and scales damage, blocking takes almost nothing, super becomes available
+      const c = fakeCtx(2, fctx(2, ['blaze', 'blaze']));
+      c.isConnected = () => true;
+      const g = B.create(c);
+      g.start();
+      while (g.phase !== 'fight') g.tick(1 / 30);
+      const [a, b] = g.fs;
+      a.x = -40; b.x = 40;
+      assert.deepStrictEqual(c.uis.p0.buttons.map((x) => x.label), ['PUNCH', 'KICK', 'DODGE']);
+      const press = (id, btn, frames) => { g.input(id, { b: btn, p: 1 }); for (let i = 0; i < frames; i++) g.tick(1 / 30); };
+      press('p0', 'p', 5); press('p0', 'p', 5); press('p0', 'p', 20);
+      assert(b.hp < b.ch.hp - 12 && a.dealt > 12, `jab chain hits (hp ${b.hp})`);
+      for (let i = 0; i < 90; i++) g.tick(1 / 30);
+      const hp = b.hp;
+      a.x = b.x - 60;
+      g.input('p1', { j: [1, 0] }); // hold away from p0 = block
+      for (let i = 0; i < 3; i++) g.tick(1 / 30);
+      press('p0', 'k', 20);
+      assert(hp - b.hp <= 1, 'blocked kick does chip damage only');
+      a.meter = 100;
+      g.padUi(a);
+      assert.strictEqual(c.uis.p0.buttons[2].label, 'SUPER');
+      ok('brawl: duel/3-way/2v2/solo matches finish, chains connect, blocking works, super unlocks');
+    }
+
     const easy = rate('easy'), hard = rate('hard');
     assert(easy > hard + 0.12 && hard > 0.05 && easy < 0.9, `keeper rates easy ${easy} hard ${hard}`);
     ok(`football keepers: easy concedes ${Math.round(easy * 100)}%, hard ${Math.round(hard * 100)}% of shots`);

@@ -6,6 +6,7 @@ module.exports = [
   require('./sumo'),
   require('./football'),
   require('./kart'),
+  require('./fighter'),
   require('./snake'),
   require('./quiz'),
   require('./tap'),
