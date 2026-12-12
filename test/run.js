@@ -1,0 +1,500 @@
+'use strict';
+// Run with: npm test
+// 1) simulates every game headlessly with bot inputs
+// 2) runs a real server + socket.io clients through join / rejoin / VIP / play / results
+process.env.PP_TIME_SCALE = process.env.PP_TIME_SCALE || '12';
+
+const assert = require('assert');
+const { io: ioc } = require('socket.io-client');
+const GAMES = require('../server/games');
+
+let passed = 0;
+function ok(name) { passed++; console.log('  ok  ' + name); }
+
+// ---------------------------------------------------------------- unit: games
+function fakeCtx(n, extra) {
+  const players = Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, color: '#fff', avatar: '🙂', team: null, char: null }));
+  const uis = {};
+  const buzzes = [];
+  const cds = [];
+  return Object.assign({
+    players, uis, buzzes, cds, options: {}, teams: null,
+    ui: (id, payload) => { uis[id] = payload; },
+    isConnected: () => true,
+    buzz: (id, p) => buzzes.push([id, p]),
+    cooldown: (id, b, s) => cds.push([id, b, s]),
+  }, extra || {});
+}
+
+function simulate(def, n, botFn, maxSeconds, extra) {
+  const ctx = fakeCtx(n, typeof extra === 'function' ? extra(n) : extra);
+  const game = def.create(ctx);
+  game.start();
+  let t = 0;
+  const dt = 1 / 30;
+  while (!game.done && t < maxSeconds) {
+    botFn(game, ctx, t);
+    game.tick(dt);
+    JSON.stringify(game.state()); // must be serialisable
+    t += dt;
+  }
+  assert(game.done, `${def.id} did not finish within ${maxSeconds}s of game time`);
+  const res = game.results();
+  assert.strictEqual(res.length, n, `${def.id} results should rank every player`);
+  assert.strictEqual(new Set(res.map((r) => r.id)).size, n, `${def.id} ranking has duplicates`);
+  return { res, t };
+}
+
+function unitTests() {
+  console.log('Kit: physics');
+  const phys = require('../server/kit/phys');
+  {
+    const a = { x: 0, y: 0, vx: 100, vy: 0, r: 10, m: 1 };
+    const b = { x: 15, y: 0, vx: 0, vy: 0, r: 10, m: 1 };
+    const v = phys.collideCircles(a, b, 1);
+    assert(v > 99 && v < 101, 'impact speed');
+    assert(Math.abs(a.vx) < 1e-9 && Math.abs(b.vx - 100) < 1e-9, 'equal masses swap velocity');
+    assert(b.x - a.x >= 20 - 1e-9, 'overlap resolved');
+    const heavy = { x: 0, y: 0, vx: 0, vy: 0, r: 10, m: 4 };
+    const light = { x: 15, y: 0, vx: -100, vy: 0, r: 10, m: 1 };
+    phys.collideCircles(heavy, light, 1);
+    assert(Math.abs(light.vx - 60) < 1e-9 && Math.abs(heavy.vx + 40) < 1e-9, 'mass-correct elastic bounce (+60 / -40)');
+    const box = { x: -5, y: 50, vx: -40, vy: 0, r: 10 };
+    assert.strictEqual(phys.bounceInRect(box, 0, 0, 100, 100, 1), 'l');
+    assert(box.x === 10 && box.vx === 40, 'wall bounce');
+    const c = { x: 50, y: 45, vx: 0, vy: 30, r: 10 };
+    assert(phys.circleVsRect(c, 0, 50, 100, 20, 0));
+    assert(c.y <= 40 + 1e-9 && c.vy <= 0, 'pushed out of rect and stopped');
+    const [cx, cy] = phys.clampLen(30, 40, 5);
+    assert(Math.abs(Math.hypot(cx, cy) - 5) < 1e-9);
+    ok('collideCircles (mass), bounceInRect, circleVsRect, clampLen');
+  }
+
+  console.log('Game definitions');
+  for (const g of GAMES) {
+    assert(Array.isArray(g.howTo) && g.howTo.length, `${g.id} has howTo`);
+    assert(Array.isArray(g.controlsHelp) && g.controlsHelp.length, `${g.id} has controlsHelp`);
+    for (const o of g.options || []) assert(o.choices.some((c) => c.v === o.def), `${g.id}.${o.id} default is a choice`);
+  }
+  ok('every game has a how-to card, controls help and valid option defaults');
+
+  console.log('Game simulations');
+  const byId = Object.fromEntries(GAMES.map((g) => [g.id, g]));
+
+  // sumo teams mode with characters
+  {
+    const extra = (n) => ({
+      options: { mode: 'teams', wins: 2 },
+      teams: { count: 2, names: ['Red', 'Blue'], colors: ['#f00', '#00f'] },
+    });
+    const ctx0 = fakeCtx(4, extra(4));
+    ctx0.players.forEach((p, i) => { p.team = i % 2; p.char = ['tank', 'zippy', 'brawler', 'tank'][i]; });
+    const g = byId.sumo.create(ctx0);
+    g.start();
+    assert.strictEqual(ctx0.uis.p0.mode, 'pad');
+    assert.strictEqual(ctx0.uis.p0.buttons[0].id, 'dash');
+    assert.strictEqual(g.byId.get('p0').m, 1.6, 'tank is heavy');
+    assert.strictEqual(g.byId.get('p1').m, 0.75, 'zippy is light');
+    let t = 0;
+    while (!g.done && t < 1200) {
+      for (const p of ctx0.players) {
+        const a = Math.random() * Math.PI * 2;
+        if (Math.random() < 0.2) g.input(p.id, { j: [Math.cos(a), Math.sin(a)] });
+        if (Math.random() < 0.01) g.input(p.id, { b: 'dash', p: 1 });
+      }
+      g.tick(1 / 30);
+      JSON.stringify(g.state());
+      t += 1 / 30;
+    }
+    assert(g.done, 'sumo teams finishes');
+    assert(Math.max(...g.teamWins) === 2, 'a team reached 2 wins');
+    const res = g.results();
+    const winTeam = g.teamWins.indexOf(2);
+    assert(res.slice(0, 2).every((r) => g.byId.get(r.id).team === winTeam), 'winning team ranks first');
+    assert(ctx0.cds.length > 0 && ctx0.cds[0][1] === 'dash', 'dash cooldown sent to phone');
+    assert(ctx0.buzzes.length > 0, 'phones vibrate on hits/falls');
+    ok(`sumo teams + characters: ${res[0].detail}; cooldowns and vibration sent`);
+  }
+  // options are respected
+  {
+    const { t } = simulate(byId.snake, 2, (game, ctx) => {
+      // keep both snakes circling safely so the time limit ends the game
+      const step = Math.floor(game.time / 0.12);
+      for (const p of ctx.players) game.input(p.id, { d: ['up', 'right', 'down', 'left'][step % 4] });
+    }, 400, { options: { time: 90 } });
+    assert(t < 120, 'snake respects 90s time limit');
+    const ctx = fakeCtx(1, { options: { goal: 40 } });
+    const tg = byId.tap.create(ctx);
+    assert.strictEqual(tg.goal, 40);
+    const qctx = fakeCtx(1, { options: { count: 5, cat: 'Nepal' } });
+    const q = byId.quiz.create(qctx);
+    assert.strictEqual(q.questions.length, 5);
+    assert(q.questions.every((x) => x[5] === 'Nepal'), 'quiz picks Nepal questions');
+    ok('options work: snake time limit, tap distance, quiz count + topic');
+  }
+
+  // sumo: random joystick + random dashes, 4 players
+  {
+    const { res, t } = simulate(byId.sumo, 4, (game, ctx, time) => {
+      for (const p of ctx.players) {
+        const a = Math.random() * Math.PI * 2;
+        if (Math.random() < 0.2) game.input(p.id, { j: [Math.cos(a), Math.sin(a)] });
+        if (Math.random() < 0.01) game.input(p.id, { b: 'dash' });
+      }
+    }, 1200);
+    ok(`sumo finishes (${t.toFixed(0)}s sim) winner has wins: ${res[0].detail}`);
+  }
+  // sumo: bots that rush the centre should still end rounds
+  {
+    simulate(byId.sumo, 2, (game, ctx) => {
+      for (const p of ctx.players) game.input(p.id, { j: [p.id === 'p0' ? 1 : -1, 0] });
+    }, 1200);
+    ok('sumo 2-player head-on rush finishes');
+  }
+  // sumo input hardening
+  {
+    const ctx = fakeCtx(2);
+    const g = byId.sumo.create(ctx);
+    g.start();
+    g.input('p0', { j: [NaN, 'x'] });
+    g.input('p0', { j: [1e9, 1e9] });
+    g.input('nobody', { b: 'dash' });
+    g.input('p0', null);
+    for (let i = 0; i < 200; i++) g.tick(1 / 30);
+    const s = g.state();
+    assert(s.players.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
+    ok('sumo ignores garbage input, positions stay finite');
+  }
+
+  // snake: random turns, 3 players
+  {
+    const dirs = ['up', 'down', 'left', 'right'];
+    const { res } = simulate(byId.snake, 3, (game, ctx) => {
+      for (const p of ctx.players) if (Math.random() < 0.08) game.input(p.id, { d: dirs[Math.floor(Math.random() * 4)] });
+    }, 400);
+    ok(`snake finishes, winner: ${res[0].detail}`);
+  }
+  // snake solo: running straight into a wall ends the game
+  {
+    const { res } = simulate(byId.snake, 1, () => {}, 60);
+    assert.strictEqual(res.length, 1);
+    ok('snake solo ends on wall crash');
+  }
+  // snake: reverse direction is ignored
+  {
+    const ctx = fakeCtx(1);
+    const g = byId.snake.create(ctx);
+    g.start();
+    g.input('p0', { d: 'left' }); // snake 0 heads right; 180deg turn must be ignored
+    assert.strictEqual(g.ps[0].queue.length, 0);
+    g.input('p0', { d: 'up' });
+    assert.strictEqual(g.ps[0].queue.length, 1);
+    ok('snake blocks 180-degree turns');
+  }
+
+  // quiz: bots answer instantly with random choices
+  {
+    const answered = new Set();
+    const { res } = simulate(byId.quiz, 3, (game, ctx) => {
+      if (game.phase === 'question') {
+        for (const p of ctx.players) {
+          const key = p.id + game.qi;
+          if (!answered.has(key)) { answered.add(key); game.input(p.id, { a: Math.floor(Math.random() * 4) }); }
+        }
+      }
+    }, 600);
+    ok(`quiz finishes 10 questions, top: ${res[0].detail}`);
+  }
+  // quiz: a perfect player outscores a player who never answers; state never leaks the answer mid-question
+  {
+    const ctx = fakeCtx(2);
+    const g = byId.quiz.create(ctx);
+    g.start();
+    let leaked = false;
+    let guard = 0;
+    while (!g.done && guard++ < 100000) {
+      if (g.phase === 'question') {
+        const st = g.state();
+        if (st.correct !== undefined || st.picks) leaked = true;
+        if (g.ps[0].choice === null) g.input('p0', { a: g.q.correct });
+        if (g.ps[0].choice !== null) g.input('p0', { a: 0 }); // second answer must be ignored
+        g.tLeft = Math.min(g.tLeft, 14.5);
+      }
+      g.tick(1 / 30);
+    }
+    assert(g.done);
+    assert(!leaked, 'correct answer leaked during question phase');
+    const res = g.results();
+    assert.strictEqual(res[0].id, 'p0');
+    ok('quiz scores correct answers, keeps answer secret, ignores double answers');
+  }
+
+  // tap: alternating bot finishes, button masher on one side does not
+  {
+    const { res } = simulate(byId.tap, 2, (game, ctx, time) => {
+      if (game.phase !== 'play') return;
+      const a = game.ps[0];
+      game.input('p0', { t: a.next });
+      game.input('p1', { t: 'L' });
+    }, 120);
+    assert.strictEqual(res[0].id, 'p0');
+    ok(`tap: alternating player wins (${res[0].detail}), side-masher loses`);
+  }
+}
+
+// ---------------------------------------------------------------- integration
+function connect(url) {
+  return new Promise((resolve) => {
+    const s = ioc(url, { transports: ['websocket'], forceNew: true });
+    s.on('connect', () => resolve(s));
+  });
+}
+const emit = (s, ev, ...args) => new Promise((resolve) => s.emit(ev, ...args, resolve));
+const waitFor = (s, ev, pred, ms = 20000) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => { s.off(ev, h); reject(new Error(`timeout waiting for ${ev}`)); }, ms);
+  function h(data) { if (!pred || pred(data)) { clearTimeout(timer); s.off(ev, h); resolve(data); } }
+  s.on(ev, h);
+});
+
+async function integration() {
+  console.log('Live server');
+  const { server } = require('../server');
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+
+  // http endpoints
+  const info = await (await fetch(url + '/api/info')).json();
+  assert(Array.isArray(info.lan));
+  const gl = await (await fetch(url + '/api/games')).json();
+  assert.strictEqual(gl.length, GAMES.length);
+  const qr = await fetch(url + '/qr.svg?text=' + encodeURIComponent('http://192.168.1.5:3000/play?room=ABCD'));
+  assert.strictEqual(qr.status, 200);
+  assert((await qr.text()).includes('<svg'));
+  assert.strictEqual((await fetch(url + '/qr.svg?text=javascript:alert(1)')).status, 400);
+  for (const p of ['/', '/host', '/play']) assert.strictEqual((await fetch(url + p)).status, 200, p);
+  ok('pages, /api/info, /api/games and QR endpoint respond');
+
+  // host + players
+  const host = await connect(url);
+  const created = await emit(host, 'host:create');
+  assert(created.ok && /^[A-Z]{4}$/.test(created.code));
+  const code = created.code;
+  const hostLobby = [];
+  host.on('lobby', (l) => hostLobby.push(l));
+
+  const A = await connect(url);
+  const B = await connect(url);
+  const C = await connect(url);
+  const ja = await emit(A, 'player:join', { code, name: 'Alice' });
+  const jb = await emit(B, 'player:join', { code: code.toLowerCase(), name: 'Alice' }); // duplicate name, lowercase code
+  const jc = await emit(C, 'player:join', { code, name: '<b>Cy</b>' });
+  assert(ja.ok && jb.ok && jc.ok);
+  assert.notStrictEqual(ja.name, jb.name, 'duplicate names get de-duplicated');
+  assert(!/[<>]/.test(jc.name), 'angle brackets stripped from names');
+  const bad = await emit(A, 'player:join', { code: 'ZZZZ', name: 'x' });
+  assert(!bad.ok);
+  ok('join works (case-insensitive code, name de-dupe + sanitising, bad code rejected)');
+
+  await new Promise((r) => setTimeout(r, 100));
+  const lobby = hostLobby[hostLobby.length - 1];
+  assert.strictEqual(lobby.players.length, 3);
+  assert.strictEqual(lobby.players.filter((p) => p.vip).length, 1);
+  assert.strictEqual(lobby.vipId, ja.id, 'first joiner is VIP');
+  ok('host sees 3 players, first joiner is VIP');
+
+  // non-VIP cannot start
+  const denied = await emit(B, 'player:start', { game: 'snake' });
+  assert(!denied.ok);
+  // sumo needs 2 players: fine with 3. VIP starts snake
+  const uiMsgs = { A: [], B: [] };
+  A.on('ui', (u) => uiMsgs.A.push(u));
+  B.on('ui', (u) => uiMsgs.B.push(u));
+  const setupSeen = waitFor(host, 'setup');
+  const aSetup = waitFor(A, 'ui', (u) => u.mode === 'setup');
+  const sres = await emit(A, 'player:start', { game: 'snake' });
+  assert(sres.ok, JSON.stringify(sres));
+  const su = await setupSeen;
+  assert.strictEqual(su.game.id, 'snake');
+  assert(su.howTo.length && su.options.length);
+  const aSu = await aSetup;
+  assert(aSu.vip && aSu.mine.ready === false);
+  ok('VIP picks a game -> setup screen on host and phones');
+
+  const deniedOpt = await emit(B, 'player:option', { id: 'time', v: 90 });
+  assert(!deniedOpt.ok, 'non-VIP cannot change options');
+  const badOpt = await emit(A, 'player:option', { id: 'time', v: 12345 });
+  assert(!badOpt.ok, 'invalid option value rejected');
+  const optUpd = waitFor(host, 'setup', (x) => x.options[0].value === 90);
+  const okOpt = await emit(A, 'player:option', { id: 'time', v: 90 });
+  assert(okOpt.ok);
+  await optUpd;
+  ok('VIP changes options, others cannot, bad values rejected');
+
+  const started = waitFor(host, 'game:start');
+  const firstState = waitFor(host, 'state');
+  A.emit('player:setup', { ready: true });
+  B.emit('player:setup', { ready: true });
+  const twoReady = await waitFor(host, 'setup', (x) => x.readyCount === 2);
+  assert.strictEqual(twoReady.total, 3, 'not started until everyone is ready');
+  C.emit('player:setup', { ready: true });
+  const meta = await started;
+  assert.strictEqual(meta.options.time, 90, 'chosen option reaches the game');
+  assert.strictEqual(meta.id, 'snake');
+  assert.strictEqual(meta.players.length, 3);
+  const st0 = await firstState;
+  assert.strictEqual(st0.snakes.length, 3);
+  await new Promise((r) => setTimeout(r, 150));
+  assert(uiMsgs.A.some((u) => u.mode === 'dpad'), 'players get the d-pad controller');
+  ok('game auto-starts when everyone is READY; phones get d-pad');
+
+  // late joiner gets waiting screen and a reconnect restores controller
+  const D = await connect(url);
+  const dUi = [];
+  D.on('ui', (u) => dUi.push(u));
+  const jd = await emit(D, 'player:join', { code, name: 'Late' });
+  assert(jd.ok);
+  await new Promise((r) => setTimeout(r, 150));
+  assert(dUi.some((u) => u.mode === 'wait'), 'late joiner waits');
+  ok('late joiner sees a waiting screen');
+
+  // rejoin with token on a fresh socket (phone refreshed)
+  const B2 = await connect(url);
+  const replaced = waitFor(B, 'replaced');
+  const b2ui = [];
+  B2.on('ui', (u) => b2ui.push(u));
+  const rj = await emit(B2, 'player:rejoin', { code, token: jb.token });
+  assert(rj.ok && rj.id === jb.id);
+  await replaced;
+  await new Promise((r) => setTimeout(r, 150));
+  assert(b2ui.some((u) => u.mode === 'dpad'), 'rejoined phone gets its controller back');
+  const badRj = await emit(B2, 'player:rejoin', { code, token: 'nope' });
+  assert(!badRj.ok);
+  ok('rejoin restores controller, replaces old socket, rejects bad token');
+
+  // everyone drives into a wall, game ends -> results
+  for (const [s, d] of [[A, 'up'], [B2, 'down'], [C, 'left']]) s.emit('player:input', { d });
+  const results = await waitFor(host, 'results', null, 30000);
+  assert.strictEqual(results.gameId, 'snake');
+  assert.strictEqual(results.rows.length, 3);
+  assert.deepStrictEqual(results.rows.map((r) => r.gain), [10, 7, 5]);
+  const total = results.totals.reduce((a, p) => a + p.score, 0);
+  assert.strictEqual(total, 22);
+  ok('snake ends, results ranked, party points awarded (10/7/5)');
+
+  // VIP -> lobby -> quiz, bots answer all 10 questions via phones
+  const answerBot = (sock) => sock.on('ui', (u) => { if (u.mode === 'answers') setTimeout(() => sock.emit('player:input', { a: 1 }), 20); });
+  [A, B2, C, D].forEach(answerBot);
+  const lobbyAgain = waitFor(host, 'lobby', (l) => l.phase === 'lobby');
+  await emit(A, 'player:lobby');
+  await lobbyAgain;
+  const quizResults = waitFor(host, 'results', null, 60000);
+  const qr2 = await emit(A, 'player:start', { game: 'quiz' });
+  assert(qr2.ok);
+  assert((await emit(A, 'player:option', { id: 'count', v: 5 })).ok);
+  const go = await emit(A, 'player:go');
+  assert(go.ok, 'VIP can force-start without everyone ready');
+  const qres = await quizResults;
+  assert.strictEqual(qres.gameId, 'quiz');
+  assert.strictEqual(qres.rows.length, 4); // A, B, C and the late joiner D
+  ok('quiz (5 questions) runs end-to-end; VIP "Start now" works');
+
+  const againStart = waitFor(host, 'game:start');
+  let sawSetup = false;
+  const noSetup = () => { sawSetup = true; };
+  host.on('setup', noSetup);
+  const ag = await emit(host, 'host:again');
+  assert(ag.ok);
+  assert.strictEqual((await againStart).id, 'quiz');
+  host.off('setup', noSetup);
+  assert(!sawSetup, 'play again skips the setup screen');
+  ok('"Play again" restarts with the same settings, skipping setup');
+
+  // host-driven: play again + sumo with host:start after going to menu
+  await emit(host, 'host:lobby');
+  const sumoSetup = waitFor(host, 'setup', (x) => x.game.id === 'sumo');
+  const r3 = await emit(host, 'host:start', { game: 'sumo' });
+  assert(r3.ok);
+  const ss = await sumoSetup;
+  assert.strictEqual(ss.teams, null, 'teams hidden in free-for-all');
+  assert.strictEqual(ss.characters.length, 3);
+  const teamsOn = waitFor(host, 'setup', (x) => !!x.teams);
+  assert((await emit(host, 'host:option', { id: 'mode', v: 'teams' })).ok);
+  const ts1 = await teamsOn;
+  const counts = [0, 1].map((t) => ts1.players.filter((p) => p.team === t).length);
+  assert.deepStrictEqual(counts, [2, 2], 'players auto-balanced into teams');
+  // everyone piles onto Red; launch must still fill Blue
+  for (const s of [A, B2, D]) s.emit('player:setup', { team: 0 });
+  A.emit('player:setup', { char: 'tank' });
+  A.emit('player:setup', { char: 'not-a-char' });
+  B2.emit('player:setup', { team: 7 });
+  await waitFor(host, 'setup', (x) => x.players.filter((p) => p.team === 0).length >= 3);
+  const sumoMeta = waitFor(host, 'game:start');
+  const aPad = waitFor(A, 'ui', (u) => u.mode === 'pad');
+  assert((await emit(host, 'host:go')).ok);
+  const sm = await sumoMeta;
+  assert.strictEqual(sm.id, 'sumo');
+  assert(sm.teams && sm.teams.names[1] === 'Blue');
+  const tcount = [0, 1].map((t) => sm.players.filter((p) => p.team === t).length);
+  assert(tcount[0] > 0 && tcount[1] > 0, 'no empty team at launch');
+  assert.strictEqual(sm.players.find((p) => p.id === ja.id).char, 'tank', 'character pick kept, bad pick ignored');
+  const pad = await aPad;
+  assert(pad.stick && pad.landscape && pad.buttons[0].id === 'dash');
+  ok('sumo setup: teams toggle, auto-balance, character pick, no empty team; phones get the pad');
+
+  const cd = waitFor(A, 'pad:cd');
+  const firstPlay = await waitFor(host, 'state', (s) => s.phase === 'play', 8000);
+  A.emit('player:input', { j: [1, 0] });
+  B2.emit('player:input', { j: [-1, 0] });
+  A.emit('player:input', { b: 'dash', p: 1 });
+  A.emit('player:input', { b: 'dash', p: 0 });
+  const cdMsg = await cd;
+  assert(cdMsg.b === 'dash' && cdMsg.s > 0, 'cooldown ring message');
+  assert(firstPlay.players.length === 4 && firstPlay.teamWins);
+  ok('pad press/release works; dash cooldown pushed to the phone');
+
+  // host disconnect pauses & resume restores the game screen
+  const hostId1 = host.id;
+  host.close();
+  await new Promise((r) => setTimeout(r, 200));
+  const host2 = await connect(url);
+  const resumeMeta = waitFor(host2, 'game:start');
+  const rr = await emit(host2, 'host:resume', { code });
+  assert(rr.ok);
+  assert.strictEqual((await resumeMeta).id, 'sumo');
+  ok('host page reload resumes the running game');
+
+  // kick
+  const kicked = waitFor(C, 'kicked');
+  const lobbyState = await new Promise((resolve) => {
+    host2.once('lobby', resolve);
+    host2.emit('host:kick', { id: jc.id });
+  });
+  await kicked;
+  assert(!lobbyState.players.find((p) => p.id === jc.id));
+  ok('host can remove a player');
+
+  // input flooding does not crash anything
+  for (let i = 0; i < 2000; i++) A.emit('player:input', { j: [Math.random(), Math.random()] });
+  A.emit('player:input', 'garbage');
+  A.emit('player:input', { d: { evil: true } });
+  await new Promise((r) => setTimeout(r, 300));
+  assert((await fetch(url + '/healthz')).ok);
+  ok('input flood + garbage payloads handled');
+
+  [A, B2, D, host2].forEach((s) => s.close());
+  server.close();
+  const { rooms } = require('../server');
+  clearInterval(rooms.sweeper);
+}
+
+(async () => {
+  try {
+    unitTests();
+    await integration();
+    console.log(`\nAll ${passed} checks passed.`);
+    process.exit(0);
+  } catch (e) {
+    console.error('\nTEST FAILED:', e);
+    process.exit(1);
+  }
+})();

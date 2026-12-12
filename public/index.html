@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0a2b">
+  <title>PartyPad - party games on your phone</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="landing">
+  <div class="l-wrap">
+    <nav class="l-nav">
+      <div class="logo">🎮 Party<b>Pad</b></div>
+    </nav>
+
+    <header class="l-hero">
+      <h1>Turn any screen into a <span>game console</span></h1>
+      <p>Open PartyPad on a laptop or TV, scan the QR code with your phones, and play together. No controllers, no downloads.</p>
+    </header>
+
+    <section class="l-actions">
+      <div class="card l-card">
+        <h2>🖥️ Host a game</h2>
+        <p>Open this on the big screen (laptop, PC or a TV browser). You'll get a room code and a QR code for your friends.</p>
+        <a class="btn" href="/host">Start a room</a>
+      </div>
+      <div class="card l-card">
+        <h2>📱 Join with your phone</h2>
+        <p>Enter the 4-letter code shown on the big screen.</p>
+        <form class="l-join" id="join" autocomplete="off">
+          <input id="code" maxlength="4" placeholder="CODE" inputmode="text" autocapitalize="characters" spellcheck="false" aria-label="Room code">
+          <button class="btn" type="submit">Join</button>
+        </form>
+      </div>
+    </section>
+
+    <h2 class="l-section-title">Games</h2>
+    <section class="l-games" id="games"></section>
+
+    <h2 class="l-section-title">How it works</h2>
+    <section class="l-steps">
+      <div class="card l-step"><b>Open the host screen</b><br>On a laptop or TV, go to the <b>/host</b> page of this site.</div>
+      <div class="card l-step"><b>Scan &amp; join</b><br>Friends scan the QR code (same Wi-Fi) or type the room code and a name.</div>
+      <div class="card l-step"><b>Pick a game</b><br>The first player to join is the VIP and picks the game from their phone.</div>
+      <div class="card l-step"><b>Play!</b><br>Phones become joysticks, buttons and answer pads. Party points add up across games.</div>
+    </section>
+
+    <p class="l-foot">PartyPad &middot; 1&ndash;8 players &middot; works on any modern phone browser</p>
+  </div>
+
+<script>
+  var f = document.getElementById('join'), c = document.getElementById('code');
+  c.addEventListener('input', function () { c.value = c.value.toUpperCase().replace(/[^A-Z]/g, ''); });
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (c.value.length === 4) location.href = '/play?room=' + c.value;
+    else c.focus();
+  });
+  // Game cards are loaded from the server's list so new games show up automatically.
+  fetch('/api/games').then(function (r) { return r.json(); }).then(function (list) {
+    var box = document.getElementById('games');
+    list.forEach(function (g) {
+      var d = document.createElement('div'); d.className = 'card l-game';
+      var ic = document.createElement('div'); ic.className = 'ic'; ic.textContent = g.icon;
+      var h = document.createElement('h3'); h.textContent = g.name;
+      var p = document.createElement('p'); p.textContent = g.desc;
+      var m = document.createElement('div'); m.className = 'meta';
+      m.textContent = (g.min === g.max ? g.min : g.min + '-' + g.max) + ' players · ' + g.controls;
+      d.append(ic, h, p, m); box.appendChild(d);
+    });
+  }).catch(function () {});
+</script>
+</body>
+</html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0a2b">
+  <title>PartyPad - Host</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="host">
+
+  <!-- connecting -->
+  <section class="h-view" id="v-connect">
+    <div class="h-center" id="connect-msg">Starting your room…</div>
+  </section>
+
+  <!-- lobby -->
+  <section class="h-view" id="v-lobby" hidden>
+    <div class="h-top">
+      <div class="logo">🎮 Party<b>Pad</b></div>
+      <div class="tools">
+        <button class="btn ghost small" id="btn-sound">🔇 Click to enable sound</button>
+        <button class="btn ghost small" id="btn-gfx" title="Low graphics renders at a lower resolution with fewer effects (key G)"></button>
+        <button class="btn ghost small" id="btn-fps" title="Show frames per second (key F)">FPS</button>
+        <button class="btn ghost small" id="btn-full">⛶ Fullscreen</button>
+      </div>
+    </div>
+    <div class="lobby-grid">
+      <div class="card join-card">
+        <div class="t">Scan to join</div>
+        <img id="qr" alt="QR code to join" width="240" height="240">
+        <div class="join-url" id="join-url"></div>
+        <div class="t" style="margin-top:.4em">Room code</div>
+        <div class="room-code" id="room-code">····</div>
+      </div>
+      <div class="lobby-right">
+        <div>
+          <div class="sec-title"><span>Players</span><span id="pl-count"></span></div>
+          <div class="players" id="players"></div>
+        </div>
+        <div style="min-height:0;display:flex;flex-direction:column">
+          <div class="sec-title"><span>Games</span></div>
+          <div class="games" id="games"></div>
+          <p class="vip-hint" id="vip-hint" style="margin-top:.8em"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- setup: how to play, teams / characters, options, ready-up -->
+  <section class="h-view" id="v-setup" hidden>
+    <div class="h-top">
+      <div class="su-title" id="su-title"></div>
+      <div class="gj">Room <b id="su-code"></b></div>
+    </div>
+    <div class="setup-grid">
+      <div class="card su-how">
+        <div class="sec-title"><span>How to play</span></div>
+        <ul class="su-list" id="su-how"></ul>
+        <div class="sec-title" style="margin-top:1em"><span>Controls</span></div>
+        <div class="su-ctl" id="su-ctl"></div>
+      </div>
+      <div class="su-right">
+        <div class="card su-opts" id="su-opts-card">
+          <div class="sec-title"><span>Settings</span><span>VIP can change these too</span></div>
+          <div id="su-opts"></div>
+        </div>
+        <div class="su-pl-wrap">
+          <div class="sec-title"><span>Players</span><span id="su-ready"></span></div>
+          <div id="su-players"></div>
+        </div>
+        <div class="su-actions">
+          <button class="btn" id="su-go">▶ Start now</button>
+          <button class="btn ghost" id="su-back">← Back</button>
+        </div>
+        <p class="vip-hint">Everyone taps <b>READY</b> on their phone. The game starts when all players are ready.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- game -->
+  <section class="h-view" id="v-game" hidden>
+    <div class="gamebar">
+      <div class="gn" id="game-name"></div>
+      <div class="gj">Room <b id="game-code"></b> &nbsp; <button class="btn ghost small" id="btn-end" title="Back to the game menu (Esc)">✕ End game</button></div>
+    </div>
+    <div id="stage"></div>
+  </section>
+
+  <!-- results -->
+  <section class="h-view" id="v-results" hidden>
+    <div class="results">
+      <h2 id="res-title">Results</h2>
+      <div class="rrows" id="res-rows"></div>
+      <div class="r-actions">
+        <button class="btn" id="btn-again">▶ Play again</button>
+        <button class="btn ghost" id="btn-menu">☰ Game menu</button>
+      </div>
+      <p class="vip-hint" id="res-hint"></p>
+    </div>
+  </section>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/games/sumo.js"></script>
+  <script src="/js/games/snake.js"></script>
+  <script src="/js/games/quiz.js"></script>
+  <script src="/js/games/tap.js"></script>
+  <script src="/js/host.js"></script>
+</body>
+</html>

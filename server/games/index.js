@@ -1,0 +1,10 @@
+'use strict';
+// Register games here. Each game module exports:
+//   { id, name, icon, desc, controls, min, max, create(ctx) }
+// See README.md ("Adding your own game").
+module.exports = [
+  require('./sumo'),
+  require('./snake'),
+  require('./quiz'),
+  require('./tap'),
+];

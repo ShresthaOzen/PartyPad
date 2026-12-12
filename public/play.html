@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0a2b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>PartyPad - Controller</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="phone">
+
+  <div class="me-chip" id="me-chip" hidden></div>
+
+  <!-- join -->
+  <section class="p-screen" id="s-join">
+    <div class="p-center">
+      <div class="logo" style="font-size:1.6rem">🎮 Party<b>Pad</b></div>
+      <h1>Join the party</h1>
+      <form class="p-form" id="join-form" autocomplete="off">
+        <input class="code" id="in-code" maxlength="4" placeholder="CODE" autocapitalize="characters" spellcheck="false" aria-label="Room code">
+        <input id="in-name" maxlength="12" placeholder="Your name" autocapitalize="words" spellcheck="false" aria-label="Your name">
+        <button class="btn" type="submit" id="btn-join">Join</button>
+        <div class="p-err" id="join-err"></div>
+      </form>
+      <div class="p-sub">The code is shown on the big screen</div>
+    </div>
+  </section>
+
+  <!-- lobby -->
+  <section class="p-screen" id="s-lobby" hidden>
+    <div class="p-top"><h2 id="lobby-title"></h2><div class="p-sub" id="lobby-sub"></div></div>
+    <div class="p-list" id="lobby-list"></div>
+    <div class="p-foot"><button class="p-link" id="btn-leave">Leave room</button></div>
+  </section>
+
+  <!-- setup: how to play, team, character, options, ready -->
+  <section class="p-screen" id="s-setup" hidden>
+    <div class="p-top"><h2 id="su-title"></h2><div class="p-sub" id="su-sub"></div></div>
+    <div class="p-list" id="su-body"></div>
+    <div class="su-foot">
+      <button class="btn su-ready" id="su-ready"></button>
+      <div class="su-vip" id="su-vip"></div>
+    </div>
+  </section>
+
+  <!-- wait -->
+  <section class="p-screen" id="s-wait" hidden>
+    <div class="p-center" id="wait-box">
+      <div class="wait-emoji" id="wait-emoji"></div>
+      <div class="wait-title" id="wait-title"></div>
+      <div class="wait-msg" id="wait-msg"></div>
+    </div>
+  </section>
+
+  <!-- pad: joystick + up to 3 buttons (the shared action-game controller) -->
+  <section class="p-screen" id="s-pad" hidden>
+    <div class="pad">
+      <div class="hint" id="pad-hint"></div>
+      <div class="pad-stick" id="pad-stick">
+        <div class="ring"></div>
+        <div class="joy-base" id="pad-base"><div class="joy-knob" id="pad-knob"></div></div>
+      </div>
+      <div class="pad-btns" id="pad-btns" data-n="1"></div>
+    </div>
+  </section>
+
+  <!-- d-pad -->
+  <section class="p-screen" id="s-dpad" hidden>
+    <div class="ctl">
+      <div class="hint" id="dpad-hint"></div>
+      <div class="dpad">
+        <button class="u" data-d="up">▲</button>
+        <button class="l" data-d="left">◀</button>
+        <button class="r" data-d="right">▶</button>
+        <button class="d" data-d="down">▼</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- answers -->
+  <section class="p-screen" id="s-answers" hidden>
+    <div class="ctl" style="flex-direction:column">
+      <div class="hint" id="ans-hint"></div>
+      <div class="answers" id="ans-grid"></div>
+    </div>
+  </section>
+
+  <!-- tap -->
+  <section class="p-screen" id="s-tap" hidden>
+    <div class="ctl" style="flex-direction:column">
+      <div class="hint" id="tap-hint"></div>
+      <div class="tapbox">
+        <button class="tapb" id="tap-L">◀<small>LEFT</small></button>
+        <button class="tapb" id="tap-R">▶<small>RIGHT</small></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- results -->
+  <section class="p-screen" id="s-results" hidden>
+    <div class="p-center">
+      <div class="p-sub" id="res-game"></div>
+      <div class="big-rank" id="res-rank"></div>
+      <div class="wait-title" id="res-detail" style="font-size:1.3rem"></div>
+      <div class="wait-msg" id="res-points"></div>
+      <div class="res-actions" id="res-actions"></div>
+    </div>
+  </section>
+
+  <div class="overlay" id="rotate" hidden>
+    <div>
+      <div class="rot-icon">📱</div>
+      Turn your phone sideways
+      <div class="p-sub" style="margin:8px 0 18px">This game plays best in landscape</div>
+      <button class="btn ghost" id="rotate-skip">Play like this</button>
+    </div>
+  </div>
+  <div class="overlay" id="conn" hidden><div>Reconnecting<span class="dots"></span></div></div>
+  <div class="overlay" id="host-away" hidden><div>The big screen disconnected.<br><span class="p-sub">Waiting for it to come back<span class="dots"></span></span></div></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/play.js"></script>
+</body>
+</html>
