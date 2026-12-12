@@ -100,7 +100,16 @@
   socket.on('kicked', () => { backToJoin('You were removed from the room.'); });
   socket.on('left', () => { backToJoin(''); });
   socket.on('room:closed', () => { backToJoin('That room has closed.'); });
-  socket.on('buzz', (p) => vibrate(p));
+  // game "buzz": vibrate; where vibration isn't supported (iPhone) flash the screen edge instead
+  const canVibrate = typeof navigator.vibrate === 'function';
+  let buzzEl = null;
+  socket.on('buzz', (p) => {
+    if (canVibrate) { vibrate(p); return; }
+    if (!buzzEl) { buzzEl = mk('div', 'buzz-edge'); document.body.appendChild(buzzEl); }
+    buzzEl.classList.remove('on');
+    void buzzEl.offsetWidth;
+    buzzEl.classList.add('on');
+  });
 
   // keep the screen awake while playing
   async function requestWake() {
@@ -334,18 +343,56 @@
 
   // =====================================================================
   // PAD: floating joystick + up to 3 buttons
+  //  - the stick is sized to the screen and its base follows the thumb past the edge
+  //  - the whole button side is one touch zone: a touch presses the NEAREST button,
+  //    sliding onto another button switches to it, several fingers work at once
   // =====================================================================
   const stickZone = $('pad-stick');
   const base = $('pad-base');
   const knob = $('pad-knob');
   const btnBox = $('pad-btns');
-  const MAXR = 60;
   const DEAD = 0.12;
+  let maxR = 60;
   let padSig = '';
-  let sPtr = null, ox = 0, oy = 0, stickTimer = null;
+  let sPtr = null, ox = 0, oy = 0, zoneL = 0, zoneT = 0, stickTimer = null;
   let touchVec = [0, 0], keyVec = [0, 0], lastSent = '0,0';
   const btnEls = new Map(); // id -> element
-  const pressed = new Set();
+  const holders = new Map(); // id -> Set of what holds it down ('p<pointerId>' finger or 'k<key>')
+  const btnPtrs = new Map(); // pointerId -> id of the button that finger is on
+  let btnGeo = []; // [{ id, x, y, r }] button centres on screen
+
+  // simple line icons (24x24) picked by the button's icon or id
+  const ICONS = {
+    bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="currentColor" stroke="none"/>',
+    up: '<path d="M12 20V5M5 11l7-7 7 7"/>',
+    target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>',
+    ball: '<circle cx="12" cy="12" r="9"/><path d="m12 7.5 4.2 3-1.6 4.9H9.4l-1.6-4.9z" fill="currentColor"/>',
+    shield: '<path d="M12 3 4 6.5V12c0 4.6 3.4 7.8 8 9 4.6-1.2 8-4.4 8-9V6.5z"/>',
+    fist: '<path d="M6 10V7.5a2 2 0 0 1 4 0V10m0-2a2 2 0 0 1 4 0v2m0-1a2 2 0 0 1 4 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-6-6v-2a2 2 0 0 1 4 0"/>',
+  };
+  const ICON_FOR = { dash: 'bolt', boost: 'bolt', sprint: 'bolt', nitro: 'bolt', jump: 'up', shoot: 'target', fire: 'target', aim: 'target', kick: 'ball', pass: 'ball', block: 'shield', shield: 'shield', punch: 'fist', attack: 'fist' };
+  function iconSvg(name) {
+    const body = ICONS[name];
+    if (!body) return null;
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('class', 'ico');
+    s.setAttribute('fill', 'none');
+    s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '2.4');
+    s.setAttribute('stroke-linecap', 'round');
+    s.setAttribute('stroke-linejoin', 'round');
+    s.innerHTML = body; // our own constant markup, never server text
+    return s;
+  }
+
+  function sizeStick() {
+    const vmin = Math.min(innerWidth, innerHeight);
+    maxR = Math.round(Math.max(44, Math.min(88, vmin * 0.17)));
+    stickZone.style.setProperty('--jr', maxR + 'px');
+  }
+  sizeStick();
+  addEventListener('resize', sizeStick);
 
   function padVec() { return sPtr !== null ? touchVec : keyVec; }
   function flushStick() {
@@ -353,22 +400,40 @@
     const s = v[0] + ',' + v[1];
     if (s !== lastSent) { lastSent = s; send({ j: v }); }
   }
+  function placeBase() {
+    base.style.left = ox - zoneL + 'px';
+    base.style.top = oy - zoneT + 'px';
+  }
   function setTouchVec(dx, dy) {
-    const m = Math.hypot(dx, dy);
-    if (m > MAXR) { dx = (dx / m) * MAXR; dy = (dy / m) * MAXR; }
+    let m = Math.hypot(dx, dy);
+    if (m > maxR) {
+      // drag the base along with the thumb so the stick never "runs out"
+      const over = m - maxR;
+      ox += (dx / m) * over;
+      oy += (dy / m) * over;
+      placeBase();
+      dx = (dx / m) * maxR;
+      dy = (dy / m) * maxR;
+      m = maxR;
+    }
     knob.style.transform = `translate(${dx}px,${dy}px)`;
-    let x = dx / MAXR, y = dy / MAXR;
-    if (Math.hypot(x, y) < DEAD) { x = 0; y = 0; }
+    // rescale past the dead zone so movement starts smoothly from 0 instead of jumping
+    const mag = m / maxR;
+    const out = mag > DEAD ? Math.min(1, (mag - DEAD) / (1 - DEAD)) : 0;
+    const x = m ? (dx / m) * out : 0;
+    const y = m ? (dy / m) * out : 0;
     touchVec = [Math.round(x * 100) / 100, Math.round(y * 100) / 100];
+    base.style.setProperty('--m', out.toFixed(2));
+    if (out > 0) base.style.setProperty('--a', Math.atan2(dy, dx) + Math.PI / 2 + 'rad');
   }
   stickZone.addEventListener('pointerdown', (e) => {
     if (sPtr !== null || !current || current.mode !== 'pad' || !current.stick) return;
     sPtr = e.pointerId;
     try { stickZone.setPointerCapture(sPtr); } catch (err) { /* ignore */ }
     const r = stickZone.getBoundingClientRect();
+    zoneL = r.left; zoneT = r.top;
     ox = e.clientX; oy = e.clientY;
-    base.style.left = ox - r.left + 'px';
-    base.style.top = oy - r.top + 'px';
+    placeBase();
     base.classList.add('active');
     setTouchVec(0, 0);
     clearInterval(stickTimer);
@@ -386,50 +451,111 @@
     clearInterval(stickTimer);
     touchVec = [0, 0];
     knob.style.transform = 'translate(0,0)';
+    base.style.setProperty('--m', '0');
     base.classList.remove('active');
     flushStick();
   }
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => stickZone.addEventListener(ev, stickEnd));
 
-  function pressBtn(id) {
-    if (pressed.has(id)) return;
-    pressed.add(id);
+  // ---- buttons ----
+  function pressBtn(id, src) {
+    let h = holders.get(id);
+    if (!h) { h = new Set(); holders.set(id, h); }
+    if (h.has(src)) return;
+    h.add(src);
+    if (h.size > 1) return; // already held by another finger/key
     const el = btnEls.get(id);
-    if (el) el.classList.add('down');
+    if (el) {
+      el.classList.add('down');
+      el.classList.remove('hit');
+      void el.offsetWidth; // restart the press ring animation
+      el.classList.add('hit');
+    }
     vibrate(12);
     send({ b: id, p: 1 });
   }
-  function releaseBtn(id) {
-    if (!pressed.has(id)) return;
-    pressed.delete(id);
+  function releaseBtn(id, src) {
+    const h = holders.get(id);
+    if (!h || !h.delete(src) || h.size) return;
+    holders.delete(id);
     const el = btnEls.get(id);
     if (el) el.classList.remove('down');
     send({ b: id, p: 0 });
   }
+  function releaseAllBtns() {
+    for (const id of [...holders.keys()]) {
+      holders.delete(id);
+      const el = btnEls.get(id);
+      if (el) el.classList.remove('down');
+      send({ b: id, p: 0 });
+    }
+    btnPtrs.clear();
+  }
+  function measureBtns() {
+    btnGeo = [];
+    for (const [id, el] of btnEls) {
+      const r = el.getBoundingClientRect();
+      if (r.width) btnGeo.push({ id, x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 });
+    }
+  }
+  // nearest button, distance measured in button radii (bigger buttons win more space)
+  function nearestBtn(x, y) {
+    let best = null;
+    for (const b of btnGeo) {
+      const d = Math.hypot(x - b.x, y - b.y) / b.r;
+      if (!best || d < best.d) best = { id: b.id, d };
+    }
+    return best;
+  }
+  btnBox.addEventListener('pointerdown', (e) => {
+    if (!btnEls.size || btnPtrs.has(e.pointerId)) return;
+    e.preventDefault();
+    try { btnBox.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    measureBtns();
+    const n = nearestBtn(e.clientX, e.clientY);
+    if (!n) return;
+    btnPtrs.set(e.pointerId, n.id);
+    pressBtn(n.id, 'p' + e.pointerId);
+  });
+  btnBox.addEventListener('pointermove', (e) => {
+    const cur = btnPtrs.get(e.pointerId);
+    if (cur === undefined) return;
+    const n = nearestBtn(e.clientX, e.clientY);
+    // switch only when the finger is actually on the other button (no flicker in the gap)
+    if (n && n.id !== cur && n.d < 1.05) {
+      btnPtrs.set(e.pointerId, n.id);
+      releaseBtn(cur, 'p' + e.pointerId);
+      pressBtn(n.id, 'p' + e.pointerId);
+    }
+  });
+  function btnPtrEnd(e) {
+    const cur = btnPtrs.get(e.pointerId);
+    if (cur === undefined) return;
+    btnPtrs.delete(e.pointerId);
+    releaseBtn(cur, 'p' + e.pointerId);
+  }
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => btnBox.addEventListener(ev, btnPtrEnd));
 
   function renderPad(ui) {
     show('s-pad');
     $('pad-hint').textContent = ui.hint || '';
     const buttons = (ui.buttons || []).slice(0, 3);
-    const sig = (ui.stick ? 'S' : '') + buttons.map((b) => b.id + ':' + b.label).join('|');
+    const sig = (ui.stick ? 'S' : '') + buttons.map((b) => b.id + ':' + b.label + ':' + (b.icon || '')).join('|');
     if (sig === padSig) return; // same layout: keep held buttons / stick as they are
     padSig = sig;
     stickEnd();
-    for (const id of [...pressed]) releaseBtn(id);
+    releaseAllBtns();
     stickZone.hidden = !ui.stick;
     btnBox.textContent = '';
     btnBox.dataset.n = String(buttons.length);
     btnEls.clear();
     buttons.forEach((b, i) => {
-      const el = mk('button', 'pbtn');
+      const el = mk('div', 'pbtn');
+      el.setAttribute('role', 'button');
       if (BTN_COLORS[i]) el.style.setProperty('--bc', BTN_COLORS[i]);
+      const ico = iconSvg(b.icon || ICON_FOR[String(b.id).toLowerCase()]);
+      if (ico) { el.appendChild(ico); el.classList.add('has-ico'); }
       el.appendChild(mk('span', 'lbl', b.label));
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        try { el.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-        pressBtn(b.id);
-      });
-      ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => el.addEventListener(ev, () => releaseBtn(b.id)));
       btnEls.set(b.id, el);
       btnBox.appendChild(el);
     });
@@ -440,7 +566,7 @@
 
   function leavePad() {
     stickEnd();
-    for (const id of [...pressed]) releaseBtn(id);
+    releaseAllBtns();
     padSig = '';
     try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) { /* ignore */ }
   }
@@ -588,7 +714,7 @@
       if (DIR_KEYS[k]) { held.add(k); updateKeyVec(); e.preventDefault(); }
       else if (k in BTN_KEYS) {
         const b = (current.buttons || [])[BTN_KEYS[k]];
-        if (b) { pressBtn(b.id); e.preventDefault(); }
+        if (b) { pressBtn(b.id, 'k' + k); e.preventDefault(); }
       }
     } else if (mode === 'dpad' && DIR_KEYS[k]) { sendDir(DIR_KEYS[k]); e.preventDefault(); }
     else if (mode === 'tap') {
@@ -604,13 +730,13 @@
     if (held.delete(k)) updateKeyVec();
     if (current && current.mode === 'pad' && k in BTN_KEYS) {
       const b = (current.buttons || [])[BTN_KEYS[k]];
-      if (b) releaseBtn(b.id);
+      if (b) releaseBtn(b.id, 'k' + k);
     }
   });
   window.addEventListener('blur', () => {
     held.clear();
     updateKeyVec();
-    for (const id of [...pressed]) releaseBtn(id);
+    releaseAllBtns();
   });
 
   // block pinch / double-tap zoom and context menus on iOS

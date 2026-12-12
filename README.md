@@ -81,6 +81,9 @@ A game object has `start()`, `input(playerId, data)`, `tick(dt)` (return true to
 - `ctx.ui(pid, payload)` → which controller the phone shows:
   - `{ mode: 'pad', stick: true, landscape: true, buttons: [{id:'kick', label:'KICK'}, ...], hint }`
     The phone sends `{ j: [x, y] }` for the stick (-1..1), `{ b: 'kick', p: 1 }` on press and `p: 0` on release.
+    The first button is the big main action. Touching anywhere on the button side presses the nearest button, and sliding
+    onto another button switches to it. Optional `icon` per button: `bolt`, `up`, `target`, `ball`, `shield`, `fist`
+    (otherwise picked from the id: dash/boost/sprint → bolt, jump → up, shoot → target, kick → ball, block → shield, punch → fist).
   - `dpad`, `answers`, `tap`, `wait` (see `public/js/play.js`)
 - `ctx.buzz(pid, 40)` or `ctx.buzz(pid, [60, 40, 60])` → vibrate a phone
 - `ctx.cooldown(pid, 'kick', 1.5)` → cooldown ring on a button

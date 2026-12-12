@@ -16,6 +16,8 @@
     listeners.forEach((fn) => fn(PP.settings));
   };
   PP.onSettings = (fn) => listeners.push(fn);
+  const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
+  PP.reducedMotion = () => REDUCED_MOTION.matches;
 
   // ------------------------------------------------------------------ DOM helpers
   PP.el = function (tag, cls, text) {
@@ -219,6 +221,7 @@
         if (parts.length > 300) parts.splice(0, parts.length - 300);
       },
       shake(t, s) {
+        if (REDUCED_MOTION.matches) return; // OS "reduce motion" setting: no screen shake
         shakeT = Math.max(shakeT, t);
         shakeS = Math.max(shakeT > 0 ? shakeS : 0, s);
       },

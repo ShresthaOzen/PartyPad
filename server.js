@@ -41,13 +41,21 @@ function lanAddresses() {
       out.push({ name, address: a.address });
     }
   }
-  const rank = (ip) => {
-    if (ip.startsWith('192.168.')) return 0;
-    if (ip.startsWith('10.')) return 1;
-    if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return 2;
-    return 3;
+  // Virtual adapters (VMs, WSL, Docker, VPNs) are unreachable from phones; push them to the end.
+  const VIRTUAL = /virtualbox|vbox|vmware|vmnet|vethernet|hyper-v|wsl|docker|veth|br-|tailscale|zerotier|hamachi|radmin|tap|tun|utun|vpn|loopback/i;
+  const WIFI = /wi-?fi|wlan|wireless|^en0$|^wl/i;
+  const rank = ({ name, address: ip }) => {
+    let r;
+    if (ip.startsWith('192.168.')) r = 0;
+    else if (ip.startsWith('10.')) r = 1;
+    else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) r = 2;
+    else r = 3;
+    if (ip.startsWith('192.168.56.')) r += 10; // VirtualBox host-only default range
+    if (VIRTUAL.test(name)) r += 10;
+    else if (WIFI.test(name)) r -= 1;
+    return r;
   };
-  out.sort((a, b) => rank(a.address) - rank(b.address));
+  out.sort((a, b) => rank(a) - rank(b));
   return out;
 }
 
