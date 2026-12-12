@@ -38,7 +38,8 @@ AirConsole-style party game site for Ozen and his friends. A laptop/TV browser i
 - Respect `prefers-reduced-motion` (CSS already disables UI animation; `PP.fx().shake` is skipped; use `PP.reducedMotion()` for new effects).
 - Emoji are placeholders only; final art is SVG / canvas-drawn.
 - **Server code:** new games add `server/games/<id>.js` + one line in `server/games/index.js`. Do not change networking, rooms,
-  the join flow or `server.js` without asking Ozen.
+  the join flow or `server.js` without asking Ozen. (Approved and done: rooms.js supports `counts: [2, 4]` for exact player
+  counts and `teams.balanced` for even teams; the setup screens show why a game can't start.)
 - Game interface stays as is (see README "Add your own game"). Mapping to the generic init/update/render/isOver/join-leave
   vocabulary: init = `create(ctx)` + `start()`, update = `input()` + `tick(dt)`, render = host renderer `update(state)` + its
   canvas loop, isOver = `done` + `results()`, join/leave = handled by `rooms.js` (late joiners wait; leavers' input stops).
@@ -54,10 +55,17 @@ AirConsole-style party game site for Ozen and his friends. A laptop/TV browser i
    Sumo v2 built (waiting for Ozen's verdict): cartoon sumo wrestlers + 3 arenas via an Arena option (Mix = changes each round).
    Measured 60 FPS on the Iris Xe in the DevTools Chrome.
    Then Snake / Quiz / Tap Rush / lobby, and restyle to Ozen's reference images whenever he sends them.
-1. **Football**: top-down, Haxball-style, joystick + KICK (hold to power) + SPRINT/TACKLE, 3-minute matches, golden goal, teams via the setup screen.
+1. **Football** ("One each" mode BUILT, waiting for Ozen's play-test; "Full team" mode next): top-down, Haxball-style,
+   2/3/5-minute matches, golden goal, teams via the setup screen. Server `server/games/football.js`, renderer
+   `public/js/games/football.js`, art `public/js/footballer.js`. Keeper skill tuned by simulation (easy ~55% of shots go in,
+   normal ~38%, hard ~24%); `npm test` checks the ladder.
    Decided: **1v1 or 2v2 only** (exactly 2 or 4 players; 3 players can't start it). **Goalkeepers are a must** (Ozen, changed
-   from "no goalkeepers"). Open: who plays keeper. Suggestion to confirm: computer-controlled keepers for both teams in 1v1 and 2v2
-   (every human stays an outfield player), with keeper skill as a VIP option.
+   from "no goalkeepers"). Decided: **computer-controlled keepers** for both teams in 1v1 and 2v2 (every human is an
+   outfield player); keeper skill as a VIP option.
+   Team modes: **"One each"** (only the humans + AI keepers) is built first; **"Full team"** (4 outfield + keeper per team, humans
+   switch between footballers, AI controls the rest) comes right after as a VIP option.
+   Buttons change with possession: with the ball PASS / SHOOT (hold to power) / SPRINT; without it SWITCH / TACKLE / SPRINT.
+   Control jumps to the receiver of a pass. Same scheme in both modes.
 2. **Fighter** (Street Fighter style): side view, characters with different specials, hit-stop and screen shake.
    Decided: **1v1 with health bars**. Ozen wants the full move set: punches, kicks, jump, crouch, dodge, combos.
    Controls must still fit joystick + 3 buttons: stick = walk / jump (up) / crouch (down) / block (hold back);

@@ -33,6 +33,18 @@ function teamsActive(def, opts) {
   return !!(def.teams && (!def.teams.when || def.teams.when(opts || {})));
 }
 
+const orList = (a) => (a.length === 1 ? String(a[0]) : `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}`);
+
+/**
+ * Can this game start with n connected players? null = yes, otherwise a short reason.
+ * Games may list exact allowed counts: `counts: [2, 4]` (players beyond `max` sit out, as before).
+ */
+function countProblem(def, n) {
+  if (n < def.min) return `${def.name} needs at least ${def.min} player${def.min > 1 ? 's' : ''}.`;
+  if (def.counts && !def.counts.includes(Math.min(n, def.max))) return `${def.name} needs ${orList(def.counts)} players.`;
+  return null;
+}
+
 class Room {
   constructor(mgr, code) {
     this.mgr = mgr;
@@ -77,10 +89,14 @@ class Room {
   }
   gameList() {
     const n = this.connectedPlayers().length;
-    return GAMES.map((g) => ({
-      id: g.id, name: g.name, icon: g.icon, desc: g.desc, controls: g.controls,
-      min: g.min, max: g.max, ok: n >= g.min,
-    }));
+    return GAMES.map((g) => {
+      const problem = countProblem(g, n);
+      return {
+        id: g.id, name: g.name, icon: g.icon, desc: g.desc, controls: g.controls,
+        min: g.min, max: g.max, counts: g.counts || null, ok: !problem,
+        need: problem ? (g.counts ? `Needs ${orList(g.counts)} players` : `Needs ${g.min}+ players`) : null,
+      };
+    });
   }
   lobbySnapshot() {
     return {
@@ -379,8 +395,32 @@ class Room {
   maybeAutoStart() {
     if (this.phase !== 'setup' || !this.setup) return;
     const conn = this.connectedPlayers();
-    if (conn.length < this.setup.def.min) return;
+    if (this.setupProblem()) return; // shown on the setup screens; READY waits until it's fixed
     if (conn.every((p) => (this.setup.picks.get(p.id) || {}).ready)) this.launch(() => {});
+  }
+
+  /**
+   * Why the set-up game can't start right now (null = it can):
+   * wrong number of players, or uneven teams for games with `teams.balanced`.
+   */
+  setupProblem() {
+    const s = this.setup;
+    if (!s) return null;
+    const def = s.def;
+    const parts = this.connectedPlayers().slice(0, def.max);
+    const cp = countProblem(def, this.connectedPlayers().length);
+    if (cp) return cp;
+    if (teamsActive(def, s.opts) && def.teams.balanced) {
+      const sizes = new Array(def.teams.count).fill(0);
+      for (const p of parts) {
+        const t = (s.picks.get(p.id) || {}).team;
+        if (Number.isInteger(t)) sizes[t]++;
+      }
+      if (Math.max(...sizes) !== Math.min(...sizes)) {
+        return `Teams must be even (${def.teams.names.map((nm, i) => `${nm} ${sizes[i]}`).join(' · ')}).`;
+      }
+    }
+    return null;
   }
 
   setupSnapshot() {
@@ -404,6 +444,7 @@ class Room {
       players,
       readyCount: players.filter((p) => p.ready).length,
       total: players.length,
+      blocked: this.setupProblem(),
     };
   }
 
@@ -422,6 +463,8 @@ class Room {
     for (const p of parts) this.ensurePick(p.id);
     const teamsOn = teamsActive(def, s.opts);
     if (teamsOn) this.fillEmptyTeams(parts, def.teams.count);
+    const problem = this.setupProblem();
+    if (problem) return reply({ ok: false, error: problem });
 
     this.gameDef = def;
     this.lastGameId = def.id;

@@ -294,6 +294,24 @@
     return w;
   };
 
+  /** One spectator (body + head) for stadium crowds; draw many into a cached PP.layer. back = seen from behind. */
+  PP.crowdPerson = function (g, x, y, s, rnd, back) {
+    const shirts = ['#c0392b', '#2e86de', '#f1c40f', '#27ae60', '#8e44ad', '#e67e22', '#ecf0f1', '#34495e', '#d35400', '#16a085'];
+    g.fillStyle = shirts[Math.floor(rnd() * shirts.length)];
+    PP.draw.roundRect(g, x - s * 0.9, y - s * 0.2, s * 1.8, s * 1.4, s * 0.6);
+    g.fill();
+    g.beginPath();
+    g.arc(x, y - s * 0.75, s * 0.62, 0, Math.PI * 2);
+    g.fillStyle = back ? '#2a1f1c' : (PP.SKINS || ['#e3ae84'])[Math.floor(rnd() * 6) % (PP.SKINS ? PP.SKINS.length : 1)];
+    g.fill();
+    if (!back) {
+      g.beginPath();
+      g.arc(x, y - s * 0.95, s * 0.6, Math.PI, Math.PI * 2);
+      g.fillStyle = rnd() < 0.2 ? '#bbb' : '#2a1f1c';
+      g.fill();
+    }
+  };
+
   /** Big text with a thick dark outline (readable over anything, from across the room). */
   PP.draw.bigText = function (g, str, x, y, size, color, outline) {
     g.font = `900 ${size}px ui-rounded, "Segoe UI", system-ui, sans-serif`;

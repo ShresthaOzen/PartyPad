@@ -131,7 +131,8 @@
       b.appendChild(el('h3', null, g.name));
       b.appendChild(el('p', null, g.desc));
       const range = g.min === g.max ? `${g.min}` : `${g.min}-${g.max}`;
-      b.appendChild(el('div', 'meta', g.ok ? `${range} players · ${g.controls}` : `Needs ${g.min}+ players`));
+      const count = g.counts ? g.counts.join(' or ') : range;
+      b.appendChild(el('div', 'meta', g.ok ? `${count} players · ${g.controls}` : g.need || `Needs ${g.min}+ players`));
       b.onclick = () => {
         sfx.enable();
         socket.emit('host:start', { game: g.id }, (res) => {
@@ -208,7 +209,8 @@
       s.players.forEach((p) => grid.appendChild(chip(p)));
       box.appendChild(grid);
     }
-    $('su-ready').textContent = `${s.readyCount} / ${s.total} ready`;
+    $('su-ready').textContent = s.blocked ? `⚠️ ${s.blocked}` : `${s.readyCount} / ${s.total} ready`;
+    $('su-ready').classList.toggle('su-blocked', !!s.blocked);
     if (s.readyCount > lastReady) sfx.ready();
     lastReady = s.readyCount;
   });

@@ -19,23 +19,7 @@
   const C = PP.color;
 
   function rr(g, x, y, w, h, r) { PP.draw.roundRect(g, x, y, w, h, r); }
-  function crowdPerson(g, x, y, s, rnd, back) {
-    const shirts = ['#c0392b', '#2e86de', '#f1c40f', '#27ae60', '#8e44ad', '#e67e22', '#ecf0f1', '#34495e', '#d35400', '#16a085'];
-    const skins = PP.SKINS;
-    g.fillStyle = shirts[Math.floor(rnd() * shirts.length)];
-    rr(g, x - s * 0.9, y - s * 0.2, s * 1.8, s * 1.4, s * 0.6);
-    g.fill();
-    g.beginPath();
-    g.arc(x, y - s * 0.75, s * 0.62, 0, Math.PI * 2);
-    g.fillStyle = back ? '#2a1f1c' : skins[Math.floor(rnd() * skins.length)];
-    g.fill();
-    if (!back) {
-      g.beginPath();
-      g.arc(x, y - s * 0.95, s * 0.6, Math.PI, Math.PI * 2);
-      g.fillStyle = rnd() < 0.2 ? '#bbb' : '#2a1f1c';
-      g.fill();
-    }
-  }
+  const crowdPerson = (...a) => PP.crowdPerson(...a);
   function ellipseRing(g, L, ar, lw, color, dash) {
     g.beginPath();
     g.ellipse(L.cx, L.cy, Math.max(1, ar), Math.max(1, ar * L.TILT), 0, 0, Math.PI * 2);

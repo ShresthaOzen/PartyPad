@@ -291,6 +291,8 @@ body.phone {
 
 /* phone setup screen */
 .p-card { background: var(--card); border: 1px solid var(--card-b); border-radius: 18px; padding: 12px 14px; }
+.p-warn { background: rgba(251,191,36,.14); border: 1px solid rgba(251,191,36,.55); color: #fde68a; border-radius: 14px; padding: 10px 14px; font-weight: 800; }
+.su-blocked { color: #fde68a !important; }
 .p-card-h { font-weight: 900; margin-bottom: 6px; }
 .p-card .su-list { color: var(--muted); font-weight: 700; font-size: .95rem; margin-bottom: 6px; }
 .p-sec { font-size: .8rem; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-top: 6px; }

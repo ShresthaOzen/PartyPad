@@ -240,6 +240,90 @@ function unitTests() {
     assert.strictEqual(res[0].id, 'p0');
     ok(`tap: alternating player wins (${res[0].detail}), side-masher loses`);
   }
+
+  // football
+  {
+    const F = byId.football;
+    const TEAMS = { count: 2, names: ['Red', 'Blue'], colors: ['#ff5d73', '#4dabf7'] };
+    const teamCtx = (opts) => (n) => ({
+      players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, color: '#fff', avatar: '🙂', team: i % 2, char: null })),
+      teams: TEAMS,
+      options: Object.assign({ time: 120, keeper: 'normal' }, opts),
+    });
+    // simple bot: run behind the ball, shoot at the goal when close, tackle when defending
+    const bot = (game) => {
+      if (game.phase !== 'play') return;
+      const b = game.ball;
+      for (const p of game.ps) {
+        const gx = p.team === 0 ? 500 : -500;
+        const d = Math.hypot(b.x - p.x, b.y - p.y);
+        if (d < 40 && p.attacking) {
+          const ax = gx - b.x, ay = -b.y, m = Math.hypot(ax, ay);
+          game.input(p.id, { j: [ax / m, ay / m] });
+          if (!p.charging) game.input(p.id, { b: 'b', p: 1 });
+          else if (p.charge > 0.3) game.input(p.id, { b: 'b', p: 0 });
+        } else {
+          const tx = b.x - Math.sign(gx) * 22 - p.x, ty = b.y - p.y, m = Math.hypot(tx, ty) || 1;
+          game.input(p.id, { j: [tx / m, ty / m] });
+          if (!p.attacking && d < 45 && Math.random() < 0.05) { game.input(p.id, { b: 'b', p: 1 }); game.input(p.id, { b: 'b', p: 0 }); }
+        }
+      }
+    };
+    let goals = 0;
+    for (const n of [2, 4]) {
+      const { res } = simulate(F, n, (game) => { bot(game); goals = game.score[0] + game.score[1]; }, 900, teamCtx());
+      assert(/^(Won|Lost|Drew) \d+–\d+/.test(res[0].detail), res[0].detail);
+    }
+    assert(goals > 0, 'bots should score at least once');
+    ok('football 1v1 and 2v2 bot matches finish (golden goal if needed), results ranked');
+
+    // buttons follow possession; golden goal; a parried shot still belongs to the shooter
+    const ctx = fakeCtx(2, teamCtx()(2));
+    const g = F.create(ctx);
+    g.start();
+    assert.strictEqual(ctx.uis.p0.buttons[0].label, 'SHOOT'); // red kicks off
+    assert.strictEqual(ctx.uis.p1.buttons[0].label, 'TACKLE');
+    g.touch(g.byId.get('p1'));
+    assert.strictEqual(ctx.uis.p0.buttons[0].label, 'TACKLE');
+    assert.deepStrictEqual(ctx.uis.p1.buttons.map((b) => b.label), ['SHOOT', 'PASS', 'SPRINT']);
+    g.phase = 'play'; g.clock = 0.01;
+    g.tick(1 / 30);
+    assert(g.golden && g.phase === 'play', 'draw at full time -> golden goal');
+    g.lastPlayer = 'p0'; g.lastTouch = 'k1'; // red shot, blue keeper parried it in
+    g.goal(0);
+    const goalEv = g.state().ev.find((e) => e.e === 'goal');
+    assert(goalEv && goalEv.id === 'p0' && !goalEv.own, 'parried goal credited to the shooter');
+    for (let i = 0; i < 300 && !g.done; i++) g.tick(1 / 30);
+    assert(g.done && g.results()[0].id === 'p0' && g.results()[0].detail.startsWith('Won 1–0'));
+    ok('football buttons follow possession (SHOOT/PASS vs TACKLE/STEAL), golden goal, parry credited to shooter');
+
+    // keeper skill matters: easy keepers concede clearly more than hard ones
+    const rate = (skill) => {
+      let in_ = 0;
+      for (let trial = 0; trial < 120; trial++) {
+        const c = fakeCtx(2, teamCtx({ keeper: skill })(2));
+        c.isConnected = (id) => id === 'p0';
+        const gm = F.create(c);
+        gm.start(); gm.phase = 'play';
+        const p = gm.byId.get('p0');
+        gm.byId.get('p1').x = -400;
+        const dist = 150 + Math.random() * 230, ang = (Math.random() - 0.5) * 1.2;
+        p.x = 500 - Math.cos(ang) * dist; p.y = Math.sin(ang) * dist * 0.8; gm.ball.x = p.x + 20; gm.ball.y = p.y;
+        for (let i = 0; i < 20; i++) gm.tick(1 / 30);
+        const ax = 500 - gm.ball.x, ay = (Math.random() - 0.5) * 150 - gm.ball.y, m = Math.hypot(ax, ay);
+        gm.input('p0', { j: [(ax / m) * 0.3, (ay / m) * 0.3] });
+        gm.input('p0', { b: 'b', p: 1 });
+        for (let i = 0; i < 3 + Math.floor(Math.random() * 24); i++) gm.tick(1 / 30);
+        gm.input('p0', { b: 'b', p: 0 });
+        for (let i = 0; i < 90 && gm.score[0] === 0; i++) gm.tick(1 / 30);
+        if (gm.score[0]) in_++;
+      }
+      return in_ / 120;
+    };
+    const easy = rate('easy'), hard = rate('hard');
+    assert(easy > hard + 0.12 && hard > 0.05 && easy < 0.9, `keeper rates easy ${easy} hard ${hard}`);
+    ok(`football keepers: easy concedes ${Math.round(easy * 100)}%, hard ${Math.round(hard * 100)}% of shots`);
+  }
 }
 
 // ---------------------------------------------------------------- integration
@@ -472,6 +556,39 @@ async function integration() {
   await kicked;
   assert(!lobbyState.players.find((p) => p.id === jc.id));
   ok('host can remove a player');
+
+  // football room rules: 2 or 4 players only, even teams
+  {
+    await emit(host2, 'host:lobby');
+    const setup3 = waitFor(host2, 'setup', (s) => s.game.id === 'football');
+    assert((await emit(host2, 'host:start', { game: 'football' })).ok);
+    const s3 = await setup3;
+    assert(/needs 2 or 4 players/.test(s3.blocked || ''), 'three players are blocked: ' + s3.blocked);
+    const go3 = await emit(host2, 'host:go');
+    assert(!go3.ok && /2 or 4/.test(go3.error));
+    const lobbyCard = (await new Promise((r) => { host2.once('lobby', r); host2.emit('host:option', { id: 'time', v: 120 }); })).games.find((x) => x.id === 'football');
+    assert(!lobbyCard.ok && lobbyCard.need === 'Needs 2 or 4 players');
+
+    const E = await connect(url);
+    const je = await emit(E, 'player:join', { code, name: 'Eve' });
+    assert(je.ok);
+    for (const s of [A, B2, D]) s.emit('player:setup', { team: 0 });
+    E.emit('player:setup', { team: 1 });
+    const uneven = await waitFor(host2, 'setup', (s) => s.players.length === 4 && /Teams must be even/.test(s.blocked || ''));
+    assert(/Red 3 · Blue 1/.test(uneven.blocked));
+    for (const s of [A, B2, D, E]) s.emit('player:setup', { ready: true });
+    await new Promise((r) => setTimeout(r, 200));
+    assert(!(await emit(host2, 'host:go')).ok, 'uneven teams cannot start');
+    const aPadF = waitFor(A, 'ui', (u) => u.mode === 'pad');
+    const started = waitFor(host2, 'game:start');
+    D.emit('player:setup', { team: 1 }); // now 2 v 2, everyone ready -> starts
+    assert.strictEqual((await started).id, 'football');
+    const padF = await aPadF;
+    assert(['SHOOT', 'TACKLE'].includes(padF.buttons[0].label) && padF.buttons[2].id === 'sprint');
+    ok('football: 3 players blocked, uneven teams blocked, 2v2 starts with possession buttons');
+    await emit(host2, 'host:lobby');
+    E.close();
+  }
 
   // input flooding does not crash anything
   for (let i = 0; i < 2000; i++) A.emit('player:input', { j: [Math.random(), Math.random()] });

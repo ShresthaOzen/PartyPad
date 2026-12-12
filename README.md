@@ -3,7 +3,8 @@
 Your own AirConsole-style party game site. One screen (laptop / PC / TV browser) is the console,
 everyone's phone is the controller. 1–8 players, no app to install.
 
-**Games:** 🥊 Sumo Bumpers (free-for-all or Red vs Blue, 3 wrestlers, 3 arenas) · 🐍 Snake Arena · 🧠 Quick Quiz
+**Games:** 🥊 Sumo Bumpers (free-for-all or Red vs Blue, 3 wrestlers, 3 arenas) · ⚽ Football (1v1 or 2v2, computer
+goalkeepers, power shots, slide tackles, golden goal) · 🐍 Snake Arena · 🧠 Quick Quiz
 (includes Nepal questions) · ⚡ Tap Rush. Party points add up across games (1st 10, 2nd 7, 3rd 5 ...).
 
 ## Run it (2 minutes)
@@ -68,6 +69,8 @@ module.exports = {
               choices: [{ v: 120, label: '2 min' }, { v: 180, label: '3 min' }] }],
   teams: { count: 2, names: ['Red', 'Blue'], colors: ['#ff5d73', '#4dabf7'] }, // or null
                                                 // add when: (opts) => ... to make teams optional
+                                                // add balanced: true to require even teams (READY waits)
+  counts: [2, 4],                               // optional: exact player counts allowed (Football: 2 or 4)
   characters: [{ id: 'fast', name: 'Speedy', icon: '⚡', desc: 'Quick but light' }], // or null
   create: (ctx) => new MyGame(ctx),
 };
@@ -81,7 +84,8 @@ A game object has `start()`, `input(playerId, data)`, `tick(dt)` (return true to
 - `ctx.ui(pid, payload)` → which controller the phone shows:
   - `{ mode: 'pad', stick: true, landscape: true, buttons: [{id:'kick', label:'KICK'}, ...], hint }`
     The phone sends `{ j: [x, y] }` for the stick (-1..1), `{ b: 'kick', p: 1 }` on press and `p: 0` on release.
-    The first button is the big main action. Touching anywhere on the button side presses the nearest button, and sliding
+    Send the same button ids with new labels (e.g. PASS -> SWITCH when possession changes) and the phone relabels in
+    place without dropping held buttons. The first button is the big main action. Touching anywhere on the button side presses the nearest button, and sliding
     onto another button switches to it. Optional `icon` per button: `bolt`, `up`, `target`, `ball`, `shield`, `fist`
     (otherwise picked from the id: dash/boost/sprint → bolt, jump → up, shoot → target, kick → ball, block → shield, punch → fist).
   - `dpad`, `answers`, `tap`, `wait` (see `public/js/play.js`)

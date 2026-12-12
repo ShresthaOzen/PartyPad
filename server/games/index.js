@@ -4,6 +4,7 @@
 // See README.md ("Adding your own game").
 module.exports = [
   require('./sumo'),
+  require('./football'),
   require('./snake'),
   require('./quiz'),
   require('./tap'),

@@ -169,7 +169,7 @@
         b.appendChild(mk('div', 'ic', g.icon));
         const t = mk('div');
         t.appendChild(mk('b', null, g.name));
-        t.appendChild(mk('span', null, g.ok ? g.desc : `Needs ${g.min}+ players`));
+        t.appendChild(mk('span', null, g.ok ? g.desc : g.need || `Needs ${g.min}+ players`));
         b.appendChild(t);
         b.onclick = () => {
           vibrate(15);
@@ -202,6 +202,7 @@
     $('su-sub').textContent = mine.ready ? `Waiting for others · ${ui.readyCount}/${ui.total} ready` : 'Choose, then tap READY';
     const body = $('su-body');
     body.textContent = '';
+    if (ui.blocked) body.appendChild(mk('div', 'p-warn', `⚠️ ${ui.blocked}`));
 
     // how to play
     const how = mk('div', 'p-card');
@@ -369,8 +370,10 @@
     ball: '<circle cx="12" cy="12" r="9"/><path d="m12 7.5 4.2 3-1.6 4.9H9.4l-1.6-4.9z" fill="currentColor"/>',
     shield: '<path d="M12 3 4 6.5V12c0 4.6 3.4 7.8 8 9 4.6-1.2 8-4.4 8-9V6.5z"/>',
     fist: '<path d="M6 10V7.5a2 2 0 0 1 4 0V10m0-2a2 2 0 0 1 4 0v2m0-1a2 2 0 0 1 4 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-6-6v-2a2 2 0 0 1 4 0"/>',
+    pass: '<path d="M3 12h15M13 6l6 6-6 6"/><circle cx="4" cy="12" r="1.5" fill="currentColor"/>',
+    swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
   };
-  const ICON_FOR = { dash: 'bolt', boost: 'bolt', sprint: 'bolt', nitro: 'bolt', jump: 'up', shoot: 'target', fire: 'target', aim: 'target', kick: 'ball', pass: 'ball', block: 'shield', shield: 'shield', punch: 'fist', attack: 'fist' };
+  const ICON_FOR = { dash: 'bolt', boost: 'bolt', sprint: 'bolt', nitro: 'bolt', jump: 'up', shoot: 'target', fire: 'target', aim: 'target', kick: 'ball', pass: 'pass', switch: 'swap', block: 'shield', shield: 'shield', tackle: 'shield', steal: 'fist', punch: 'fist', attack: 'fist' };
   function iconSvg(name) {
     const body = ICONS[name];
     if (!body) return null;
@@ -540,8 +543,24 @@
     show('s-pad');
     $('pad-hint').textContent = ui.hint || '';
     const buttons = (ui.buttons || []).slice(0, 3);
-    const sig = (ui.stick ? 'S' : '') + buttons.map((b) => b.id + ':' + b.label + ':' + (b.icon || '')).join('|');
+    const idSig = (ui.stick ? 'S' : '') + buttons.map((b) => b.id).join('|');
+    const sig = idSig + '#' + buttons.map((b) => b.label + ':' + (b.icon || '')).join('|');
     if (sig === padSig) return; // same layout: keep held buttons / stick as they are
+    if (padSig.split('#')[0] === idSig && btnEls.size === buttons.length) {
+      // same buttons, new labels (e.g. PASS -> SWITCH when possession changes): relabel in place,
+      // so a held button (SPRINT) stays held
+      padSig = sig;
+      buttons.forEach((b) => {
+        const el = btnEls.get(b.id);
+        if (!el) return;
+        el.textContent = '';
+        const ico = iconSvg(b.icon || ICON_FOR[String(b.label).toLowerCase()] || ICON_FOR[String(b.id).toLowerCase()]);
+        el.classList.toggle('has-ico', !!ico);
+        if (ico) el.appendChild(ico);
+        el.appendChild(mk('span', 'lbl', b.label));
+      });
+      return;
+    }
     padSig = sig;
     stickEnd();
     releaseAllBtns();
@@ -553,7 +572,7 @@
       const el = mk('div', 'pbtn');
       el.setAttribute('role', 'button');
       if (BTN_COLORS[i]) el.style.setProperty('--bc', BTN_COLORS[i]);
-      const ico = iconSvg(b.icon || ICON_FOR[String(b.id).toLowerCase()]);
+      const ico = iconSvg(b.icon || ICON_FOR[String(b.label).toLowerCase()] || ICON_FOR[String(b.id).toLowerCase()]);
       if (ico) { el.appendChild(ico); el.classList.add('has-ico'); }
       el.appendChild(mk('span', 'lbl', b.label));
       btnEls.set(b.id, el);
