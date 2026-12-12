@@ -8,6 +8,7 @@ module.exports = [
   require('./kart'),
   require('./fighter'),
   require('./tanks'),
+  require('./bombs'),
   require('./snake'),
   require('./quiz'),
   require('./tap'),

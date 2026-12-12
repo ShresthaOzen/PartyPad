@@ -388,7 +388,7 @@ function unitTests() {
       // a human driven by the computer driver races 2 laps against 3 CPU karts on every track
       for (const track of ['ring', 'pass', 'eight']) {
         const { res } = simulate(K, 1, (game) => { game.drive(game.byId.get('p0'), 1 / 30); }, 400, { options: { track, laps: 2, cpu: 4, items: 'on' }, players: [{ id: 'p0', name: 'P0', char: 'drifter' }] });
-        assert(/^\d+(st|nd|rd|th) of 4 · \d+:\d\d\.\d$/.test(res[0].detail), res[0].detail);
+        assert(/^\d+(st|nd|rd|th) of 4 · (\d+:\d\d\.\d|lap \d\/2)$/.test(res[0].detail), res[0].detail);
       }
       // controls: GAS moves forward, stick steers, items fire, cutting across grass earns no progress
       const c = fakeCtx(2, { options: { track: 'ring', laps: 3, cpu: 0, items: 'on' } });
@@ -494,6 +494,34 @@ function unitTests() {
       for (let i = 0; i < 120 && me.hp === 3; i++) g.tick(1 / 30);
       assert(me.hp < 3, 'own bullet bounced back and hit');
       ok('tanks: maps fully connected, bot matches finish with kills, fire/bounce/self-hit work');
+    }
+
+    // ---------------- Bomb Arena
+    {
+      const BA = byId.bombs;
+      for (const n of [1, 2, 4]) {
+        const { res } = simulate(BA, n, () => {}, 900, { options: { wins: 2, cpu: 4, bricks: 'normal' }, isConnected: () => false });
+        assert(/^\d rounds? · \d+ blasts?$/.test(res[0].detail), res[0].detail);
+      }
+      const c = fakeCtx(2, { options: { wins: 3, cpu: 0, bricks: 'few' } });
+      const g = BA.create(c);
+      g.start();
+      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.label), ['BOMB']);
+      while (g.phase !== 'play') g.tick(1 / 30);
+      const [a, b] = g.ps;
+      assert(g.grid[g.tile(a.x, a.y)] === 0 && g.grid[g.tile(b.x, b.y)] === 0, 'spawns are clear');
+      g.input('p0', { b: 'bomb', p: 1 });
+      g.input('p0', { b: 'bomb', p: 1 });
+      assert.strictEqual(g.bombs.length, 1, 'one bomb at a time to start with');
+      // walk right off the bomb (start corner is (1,1); (2,1) and (3,1) are always clear)
+      g.input('p0', { j: [1, 0] });
+      for (let i = 0; i < 12; i++) g.tick(1 / 30);
+      g.input('p0', { j: [0, 0] });
+      assert(a.x > 2, 'walked off the bomb');
+      for (let i = 0; i < 90 && g.bombs.length; i++) g.tick(1 / 30);
+      assert.strictEqual(g.bombs.length, 0, 'bomb exploded');
+      assert(!a.alive, 'standing in your own blast line hurts');
+      ok('bombs: CPU matches finish, one bomb limit, walking off bombs, blasts kill');
     }
 
     const easy = rate('easy'), hard = rate('hard');

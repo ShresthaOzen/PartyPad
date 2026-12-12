@@ -375,6 +375,7 @@
     drop: '<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z" fill="currentColor"/>',
     box: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5M12 16.5v.5"/>',
     kick: '<path d="M7 3v8l-3 6h5l3-5 6 1v-3l-7-2V3z"/>',
+    bomb: '<circle cx="11" cy="14" r="7" fill="currentColor"/><path d="M15 8l3-3M18 5l2 1M18 5l1-2"/>',
     mine: '<circle cx="12" cy="14" r="6"/><path d="M12 8V4M8 5l1.5 3M16 5l-1.5 3"/><circle cx="12" cy="14" r="1.5" fill="currentColor"/>',
     dodge: '<path d="M4 14c3-6 9-8 15-5M15 5l4 4-5 2"/><circle cx="7" cy="18" r="2" fill="currentColor"/>',
   };
