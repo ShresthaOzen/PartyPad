@@ -311,6 +311,13 @@ module.exports = {
   options: [
     { id: 'mode', label: 'Mode', def: 'ffa', choices: [{ v: 'ffa', label: 'Free-for-all' }, { v: 'teams', label: 'Red vs Blue' }] },
     { id: 'wins', label: 'Rounds to win', def: 3, choices: [{ v: 2, label: '2' }, { v: 3, label: '3' }, { v: 5, label: '5' }] },
+    // purely visual, read by the big-screen renderer
+    { id: 'arena', label: 'Arena', def: 'mix', choices: [
+      { v: 'mix', label: 'Mix (new each round)' },
+      { v: 'stadium', label: 'Grand Stadium' },
+      { v: 'rooftop', label: 'Kathmandu Rooftop' },
+      { v: 'volcano', label: 'Volcano Island' },
+    ] },
   ],
   create: (ctx) => new Sumo(ctx),
 };

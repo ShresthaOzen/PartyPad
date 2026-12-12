@@ -3,7 +3,7 @@
 Your own AirConsole-style party game site. One screen (laptop / PC / TV browser) is the console,
 everyone's phone is the controller. 1–8 players, no app to install.
 
-**Games:** 🥊 Sumo Bumpers (free-for-all or Red vs Blue, 3 characters) · 🐍 Snake Arena · 🧠 Quick Quiz
+**Games:** 🥊 Sumo Bumpers (free-for-all or Red vs Blue, 3 wrestlers, 3 arenas) · 🐍 Snake Arena · 🧠 Quick Quiz
 (includes Nepal questions) · ⚡ Tap Rush. Party points add up across games (1st 10, 2nd 7, 3rd 5 ...).
 
 ## Run it (2 minutes)
@@ -95,6 +95,10 @@ Use the graphics kit so Low graphics mode works automatically:
 - `PP.canvasStage(stage, (g, w, h, dt) => {...})` → canvas redrawn every frame
 - `PP.draw.token / text / emoji / banner / roundRect`, `PP.fx()` (particles + screen shake), `PP.sfx`
 - check `PP.settings.low` to skip expensive effects (gradients, glows)
+- `PP.fx()` also has `spawn({...})` (dust, debris with gravity/growth/drag), `ring()` shockwaves and `confetti()`
+- art kit (`public/js/art.js`): `PP.layer(paint)` draws backgrounds once and reuses them, `PP.buddy.draw(g, x, y, r, {color, style,
+  look, mood, squash, flash})` draws a player character (styles `brawler`, `tank`, `zippy`, `plain`; moods `idle`, `dash`, `hurt`,
+  `win`, `sad`), plus `PP.ease`, `PP.color.mix/alpha`, `PP.rng(seed)`, `PP.draw.pill` and `PP.draw.bigText`
 
 Copy `sumo` (server + renderer) as the template for action games.
 

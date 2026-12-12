@@ -205,10 +205,19 @@
   };
 
   // ------------------------------------------------------------------ effects
-  /** Particles + screen shake. Call fx.apply(g) before drawing the world and fx.draw(g, dt) after. */
+  /**
+   * Particles + screen shake. Call fx.apply(g) before drawing the world and fx.draw(g, dt) after.
+   *   burst(x, y, colour, n, speed)      square sparks flying outwards
+   *   spawn({x, y, vx, vy, r, life, c, shape:'sq'|'circle'|'confetti', grav, grow, drag})
+   *   ring(x, y, r0, r1, colour, life)   expanding shockwave circle
+   *   confetti(x, y, colours, n)         falling paper pieces
+   * Low graphics: fewer particles (spawn() callers should check PP.settings.low for optional ones).
+   */
   PP.fx = function () {
     const parts = [];
+    const rings = [];
     let shakeT = 0, shakeS = 0;
+    const cap = () => { if (parts.length > 400) parts.splice(0, parts.length - 400); };
     return {
       burst(x, y, color, n, speed) {
         const count = PP.settings.low ? Math.ceil(n / 3) : n;
@@ -218,7 +227,27 @@
           const sp = sp0 * (0.3 + Math.random());
           parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 2 + Math.random() * 4, life: 0.5, max: 0.5, c: color });
         }
-        if (parts.length > 300) parts.splice(0, parts.length - 300);
+        cap();
+      },
+      spawn(p) {
+        p.max = p.life = p.life || 0.5;
+        p.vx = p.vx || 0; p.vy = p.vy || 0;
+        p.r = p.r || 3;
+        if (p.shape === 'confetti') { p.rot = Math.random() * 6.28; p.vr = (Math.random() - 0.5) * 14; }
+        parts.push(p);
+        cap();
+      },
+      ring(x, y, r0, r1, color, life) {
+        if (rings.length > 20) rings.shift();
+        rings.push({ x, y, r0, r1, c: color, life: life || 0.35, max: life || 0.35 });
+      },
+      confetti(x, y, colors, n) {
+        const count = PP.settings.low ? Math.ceil(n / 3) : n;
+        for (let i = 0; i < count; i++) {
+          const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.2;
+          const sp = 250 + Math.random() * 450;
+          this.spawn({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: 4 + Math.random() * 4, life: 1.6 + Math.random(), c: colors[i % colors.length], shape: 'confetti', grav: 700, drag: 1.6 });
+        }
       },
       shake(t, s) {
         if (REDUCED_MOTION.matches) return; // OS "reduce motion" setting: no screen shake
@@ -231,15 +260,41 @@
         else shakeS = 0;
       },
       draw(g, dt) {
+        for (let i = rings.length - 1; i >= 0; i--) {
+          const q = rings[i];
+          q.life -= dt;
+          if (q.life <= 0) { rings.splice(i, 1); continue; }
+          const t = 1 - q.life / q.max;
+          const e = 1 - (1 - t) * (1 - t) * (1 - t);
+          g.globalAlpha = 1 - t;
+          g.beginPath();
+          g.arc(q.x, q.y, q.r0 + (q.r1 - q.r0) * e, 0, Math.PI * 2);
+          g.strokeStyle = q.c;
+          g.lineWidth = Math.max(1.5, (q.r1 - q.r0) * 0.12 * (1 - t));
+          g.stroke();
+        }
         for (let i = parts.length - 1; i >= 0; i--) {
           const q = parts[i];
           q.life -= dt;
           if (q.life <= 0) { parts.splice(i, 1); continue; }
+          if (q.drag) { const k = Math.exp(-q.drag * dt); q.vx *= k; q.vy *= k; }
+          if (q.grav) q.vy += q.grav * dt;
+          if (q.grow) q.r += q.grow * dt;
           q.x += q.vx * dt;
           q.y += q.vy * dt;
-          g.globalAlpha = Math.max(0, q.life / q.max);
+          g.globalAlpha = Math.max(0, Math.min(1, (q.life / q.max) * (q.shape === 'confetti' ? 3 : 1)));
           g.fillStyle = q.c;
-          g.fillRect(q.x - q.r, q.y - q.r, q.r * 2, q.r * 2);
+          if (q.shape === 'circle') {
+            g.beginPath();
+            g.arc(q.x, q.y, Math.max(0.5, q.r), 0, Math.PI * 2);
+            g.fill();
+          } else if (q.shape === 'confetti') {
+            q.rot += q.vr * dt;
+            const sx = Math.cos(q.rot) * q.r;
+            g.fillRect(q.x - Math.abs(sx), q.y - q.r * 0.5, Math.max(1, Math.abs(sx) * 2), q.r);
+          } else {
+            g.fillRect(q.x - q.r, q.y - q.r, q.r * 2, q.r * 2);
+          }
         }
         g.globalAlpha = 1;
       },
