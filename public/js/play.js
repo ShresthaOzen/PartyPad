@@ -372,6 +372,9 @@
     fist: '<path d="M6 10V7.5a2 2 0 0 1 4 0V10m0-2a2 2 0 0 1 4 0v2m0-1a2 2 0 0 1 4 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-6-6v-2a2 2 0 0 1 4 0"/>',
     pass: '<path d="M3 12h15M13 6l6 6-6 6"/><circle cx="4" cy="12" r="1.5" fill="currentColor"/>',
     swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
+    drop: '<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z" fill="currentColor"/>',
+    box: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5M12 16.5v.5"/>',
+    gas: '<path d="M12 20V5M5 11l7-7 7 7"/>',
   };
   const ICON_FOR = { dash: 'bolt', boost: 'bolt', sprint: 'bolt', nitro: 'bolt', jump: 'up', shoot: 'target', fire: 'target', aim: 'target', kick: 'ball', pass: 'pass', switch: 'swap', block: 'shield', shield: 'shield', tackle: 'shield', steal: 'fist', punch: 'fist', attack: 'fist' };
   function iconSvg(name) {
