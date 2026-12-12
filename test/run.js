@@ -589,7 +589,16 @@ function unitTests() {
     {
       const AH = byId.hockey;
       for (const n of [1, 2, 3, 4]) {
-        const { res } = simulate(AH, n, () => {}, 400, { options: { goals: 5, time: 120, cpu: 'hard' }, isConnected: () => false });
+        // humans = puck chasers that smash when close (scrappy, like real players: goals happen)
+        const chase = (g) => {
+          for (const m of g.ms) {
+            if (m.cpu) continue;
+            const dx = g.puck.x + (m.side === 0 ? -30 : 30) - m.x, dy = g.puck.y + (Math.random() - 0.5) * 40 - m.y, d = Math.hypot(dx, dy) || 1;
+            g.input(m.id, { j: [dx / d, dy / d] });
+            if (d < 110 && Math.random() < 0.1) g.input(m.id, { b: 'smash', p: 1 });
+          }
+        };
+        const { res } = simulate(AH, n, chase, 900, { options: { goals: 5, time: 120, cpu: 'normal' } });
         assert(/^(Won|Lost) \d+-\d+ · \d+ goals?$/.test(res[0].detail), res[0].detail);
       }
       const c = fakeCtx(3, { options: { goals: 7, time: 120 } });

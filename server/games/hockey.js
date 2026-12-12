@@ -116,6 +116,7 @@ class Hockey {
         const v = phys.collideCircles(m, p, 0.95);
         if (v > 0) {
           this.touch[m.side] = m.id; m.hits++;
+          p.vy += (Math.random() - 0.5) * Math.min(120, v * 0.15); // a little spin: no endless dead-straight rallies
           if (v > 60) this.events.push({ e: 'hit', v: Math.round(v), x: r1(p.x), y: r1(p.y) });
           if (!m.cpu && v > 500) this.ctx.buzz(m.id, 25);
           // the puck can be pinned into the wall by a mallet: keep it inside
