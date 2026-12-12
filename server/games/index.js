@@ -11,6 +11,7 @@ module.exports = [
   require('./bombs'),
   require('./paint'),
   require('./potato'),
+  require('./hockey'),
   require('./snake'),
   require('./quiz'),
   require('./tap'),

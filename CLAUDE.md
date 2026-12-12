@@ -49,7 +49,7 @@ AirConsole-style party game site for Ozen and his friends. A laptop/TV browser i
 3. Any new dependency and why. 4. What Ozen should test manually.
 
 ## Roadmap / status (Dec 2026 overnight build, all on branch controller-upgrade, waiting for Ozen's play-test)
-Ozen gave full permission to build everything overnight ("tons of good quality games"). Built and tested (`npm test`, 40 checks):
+Ozen gave full permission to build everything overnight ("tons of good quality games"). Built and tested (`npm test`, 41 checks):
 - **Sumo v2**: cartoon wrestlers + 3 arenas (Mix option).
 - **Football**: "One each" (1v1/2v2, AI keepers, keeper skill option) and **"Full team"** 5-a-side (AI teammates,
   SWITCH button, control jumps to pass receiver, AI winner hands over to nearest human). Exactly 2 or 4 players.
@@ -61,10 +61,11 @@ Ozen gave full permission to build everything overnight ("tons of good quality g
 - **Bomb Arena** (`bombs`): Bomberman-style, power-ups (bomb/fire/speed/kick), chain reactions, sudden death walls.
 - **Paint Turf** (`paint`): paint the most floor, SPLAT bombs + DASH splats, buckets = big roller, FFA or teams.
 - **Hot Potato** (`potato`): tag/throw the bomb before the secret fuse runs out; missed throws boomerang back.
+- **Air Hockey** (`hockey`): 1v1/2v2 (players alternate sides, CPU fills), SMASH lunge, first to N or time + golden goal.
 - Snake / Quiz / Tap Rush (older, not restyled yet).
 Every action game has a "computer players" option so 1–2 people still get a full match.
 Dev helper: `node tools/bots.js CODE gameId [players] [opts-json] [secs]` fakes phones to watch a game on the big screen.
-Next: Ozen's feedback from the play-test; restyle Snake/Quiz/Tap; ideas not built yet: Air Hockey, Slime Volley,
+Next: Ozen's feedback from the play-test; restyle Snake/Quiz/Tap; ideas not built yet: Slime Volley,
 Lava Rising, Dodgeball, Zombie Survival (co-op), Mini Golf, Draw & Guess, Imposter, Bluff Trivia, Most Likely To
 (party games need new phone modes: text entry, drawing, voting). Tilt steering needs HTTPS.
 

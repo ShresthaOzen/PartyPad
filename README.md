@@ -15,6 +15,7 @@ everyone's phone is the controller. 1–8 players, no app to install.
 | 💥 Bomb Arena | Grid bomber: chain reactions, power-ups, kicking bombs, sudden death | 1–8 |
 | 🎨 Paint Turf | Paint the most floor; paint bombs and dashes splat people, FFA or Pink vs Blue | 1–8 |
 | 🔥 Hot Potato | Tag people to get rid of the bomb before the secret fuse runs out | 1–8 |
+| 🏒 Air Hockey | Fast 1v1 or 2v2 air hockey with SMASH, 3-minute clock, golden goal, computer fill | 1–4 |
 | 🐍 Snake Arena · 🧠 Quick Quiz (Nepal questions too) · ⚡ Tap Rush | Classic quick party games | 1–8 |
 
 Party points add up across games (1st 10, 2nd 7, 3rd 5 ...).

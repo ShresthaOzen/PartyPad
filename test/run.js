@@ -585,6 +585,37 @@ function unitTests() {
       ok('potato: games finish with one survivor, tag, no pass-back, boomerang throw, boom');
     }
 
+    // ---------------- Air Hockey
+    {
+      const AH = byId.hockey;
+      for (const n of [1, 2, 3, 4]) {
+        const { res } = simulate(AH, n, () => {}, 400, { options: { goals: 5, time: 120, cpu: 'hard' }, isConnected: () => false });
+        assert(/^(Won|Lost) \d+-\d+ · \d+ goals?$/.test(res[0].detail), res[0].detail);
+      }
+      const c = fakeCtx(3, { options: { goals: 7, time: 120 } });
+      const g = AH.create(c);
+      g.start();
+      assert.strictEqual(g.ms.length, 4, '3 players get a computer partner: 2v2');
+      assert.deepStrictEqual(g.ms.map((m) => m.side).sort().join(''), '0011');
+      while (g.phase !== 'play') g.tick(1 / 30);
+      const me = g.byId.get('p0');
+      g.input('p0', { j: [1, 0] });
+      for (let i = 0; i < 90; i++) g.tick(1 / 30);
+      assert(me.x <= 600 - g.ms[0].r + 1e-6, 'a mallet stays in its own half');
+      // shoot straight into the right goal
+      for (const m of g.ms) { m.x = m.side === 0 ? 100 : 1100; m.y = 80; m.vx = m.vy = 0; m.jx = m.jy = 0; }
+      c.isConnected = () => true;
+      Object.assign(g.puck, { x: 1000, y: 340, vx: 1200, vy: 0 });
+      for (let i = 0; i < 30 && g.phase === 'play'; i++) g.tick(1 / 30);
+      assert.strictEqual(g.score[0], 1, 'puck in the right goal = point for the left side');
+      for (let i = 0; i < 300 && g.phase !== 'play'; i++) g.tick(1 / 30);
+      g.score = [2, 2];
+      g.clock = 0.01;
+      g.tick(1 / 30);
+      assert(g.golden, 'tied at full time = golden goal');
+      ok('hockey: 1v1/2v2 with computer fill, own half, goals, golden goal');
+    }
+
     const easy = rate('easy'), hard = rate('hard');
     assert(easy > hard + 0.12 && hard > 0.05 && easy < 0.9, `keeper rates easy ${easy} hard ${hard}`);
     ok(`football keepers: easy concedes ${Math.round(easy * 100)}%, hard ${Math.round(hard * 100)}% of shots`);
