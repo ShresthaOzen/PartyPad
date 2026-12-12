@@ -452,6 +452,50 @@ function unitTests() {
       ok('brawl: duel/3-way/2v2/solo matches finish, chains connect, blocking works, super unlocks');
     }
 
+    // ---------------- Tank Battle
+    {
+      const T = byId.tanks;
+      const { MAPS, buildMap, COLS, ROWS } = T._test;
+      for (const id of Object.keys(MAPS)) {
+        const m = buildMap(MAPS[id]);
+        assert.strictEqual(m.grid.length, COLS * ROWS);
+        assert(m.spawns.length >= 6, `${id} has spawns`);
+        const seen = new Set([Math.floor(m.spawns[0].y / 60) * COLS + Math.floor(m.spawns[0].x / 60)]);
+        const q = [...seen];
+        while (q.length) {
+          const c = q.shift(), x = c % COLS, y = Math.floor(c / COLS);
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = x + dx, ny = y + dy, n = ny * COLS + nx;
+            if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS || seen.has(n) || m.grid[n] === 1) continue;
+            seen.add(n); q.push(n);
+          }
+        }
+        assert.strictEqual(seen.size, m.grid.filter((g) => g !== 1).length, `${id}: every open tile is reachable`);
+      }
+      let kills = 0;
+      for (const [n, opts] of [[2, { mode: 'ffa', bots: 4 }], [4, { mode: 'teams', bots: 6 }], [1, { mode: 'ffa', bots: 4 }]]) {
+        const ctxx = { options: Object.assign({ time: 60, map: 'random' }, opts), isConnected: () => false };
+        if (opts.mode === 'teams') { ctxx.teams = { count: 2, names: ['Red', 'Blue'], colors: ['#f00', '#00f'] }; ctxx.players = Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, team: i % 2 })); }
+        const { res } = simulate(T, n, (game) => { kills = game.ts.reduce((s, t) => s + t.kills, 0); }, 200, ctxx);
+        assert(/^\d+ kills? · \d+ deaths?/.test(res[0].detail), res[0].detail);
+      }
+      assert(kills > 0, 'tanks destroy each other');
+      // controls: firing spawns a bullet, bullets bounce, your own bounced bullet can hit you
+      const c = fakeCtx(1, { options: { time: 60, map: 'yard', bots: 0 } });
+      const g = T.create(c);
+      g.start();
+      while (g.phase !== 'play') g.tick(1 / 30);
+      const me = g.byId.get('p0');
+      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.label), ['FIRE', 'DASH', 'MINE']);
+      me.x = 330; me.y = 390; me.inv = 0; // open floor
+      g.input('p0', { j: [-1, 0] }); g.input('p0', { j: [0, 0] });
+      g.input('p0', { b: 'fire', p: 1 });
+      assert.strictEqual(g.bullets.length, 1, 'bullet fired');
+      for (let i = 0; i < 120 && me.hp === 3; i++) g.tick(1 / 30);
+      assert(me.hp < 3, 'own bullet bounced back and hit');
+      ok('tanks: maps fully connected, bot matches finish with kills, fire/bounce/self-hit work');
+    }
+
     const easy = rate('easy'), hard = rate('hard');
     assert(easy > hard + 0.12 && hard > 0.05 && easy < 0.9, `keeper rates easy ${easy} hard ${hard}`);
     ok(`football keepers: easy concedes ${Math.round(easy * 100)}%, hard ${Math.round(hard * 100)}% of shots`);
