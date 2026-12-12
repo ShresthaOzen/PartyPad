@@ -320,6 +320,56 @@ function unitTests() {
       }
       return in_ / 120;
     };
+    // Full team (5-a-side): computer teammates, SWITCH, control follows a pass
+    {
+      const fullBot = (game) => {
+        if (game.phase !== 'play') return;
+        const b = game.ball;
+        for (const h of game.hum.values()) {
+          const p = h.body;
+          const gx = h.team === 0 ? 500 : -500;
+          const d = Math.hypot(b.x - p.x, b.y - p.y);
+          if (d < 40 && h.attacking) {
+            const ax = gx - b.x, ay = -b.y, m = Math.hypot(ax, ay);
+            game.input(h.pid, { j: [ax / m, ay / m] });
+            if (!p.charging) game.input(h.pid, { b: 'b', p: 1 });
+            else if (p.charge > 0.3) game.input(h.pid, { b: 'b', p: 0 });
+          } else {
+            const tx = b.x - Math.sign(gx) * 22 - p.x, ty = b.y - p.y, m = Math.hypot(tx, ty) || 1;
+            game.input(h.pid, { j: [tx / m, ty / m] });
+            if (!h.attacking && d > 200 && Math.random() < 0.02) game.input(h.pid, { b: 'a', p: 1 });
+          }
+        }
+      };
+      let fullGoals = 0;
+      for (const n of [2, 4]) {
+        const { res } = simulate(F, n, (game) => { fullBot(game); fullGoals = game.score[0] + game.score[1]; }, 900, teamCtx({ mode: 'full' }));
+        assert(/^(Won|Lost|Drew) \d+–\d+/.test(res[0].detail), res[0].detail);
+      }
+      assert(fullGoals > 0, 'full team bots should score');
+      // nobody connected: the computer plays all 8 outfielders and should still score
+      let aiGoals = 0;
+      simulate(F, 2, (game) => { aiGoals = game.score[0] + game.score[1]; }, 900, (n) => Object.assign(teamCtx({ mode: 'full', time: 120 })(n), { isConnected: () => false }));
+      assert(aiGoals > 0, 'computer-only match should produce goals');
+
+      const c = fakeCtx(2, teamCtx({ mode: 'full' })(2));
+      const g = F.create(c);
+      g.start();
+      assert.strictEqual(g.ps.length, 8, '4 outfield per team');
+      assert.strictEqual(g.ps.filter((p) => p.ctrl).length, 2);
+      assert.deepStrictEqual(c.uis.p1.buttons.map((b) => b.label), ['TACKLE', 'SWITCH', 'SPRINT']);
+      g.phase = 'play';
+      const b1 = g.byId.get('p1');
+      g.input('p1', { b: 'a', p: 1 });
+      const b2 = g.byId.get('p1');
+      assert(b2 !== b1 && b2.ctrl === 'p1' && !b1.ctrl && b2.team === 1, 'SWITCH moves control to a teammate');
+      const passer = g.byId.get('p0');
+      g.input('p0', { b: 'a', p: 1 }); // kick-off taker passes
+      const recv = g.byId.get('p0');
+      assert(recv !== passer && recv.ctrl === 'p0' && !passer.ctrl && recv.team === 0, 'control follows the pass');
+      ok(`football Full team: 5-a-side matches finish, computer-only match scores (${aiGoals} goals), SWITCH and pass hand-over`);
+    }
+
     const easy = rate('easy'), hard = rate('hard');
     assert(easy > hard + 0.12 && hard > 0.05 && easy < 0.9, `keeper rates easy ${easy} hard ${hard}`);
     ok(`football keepers: easy concedes ${Math.round(easy * 100)}%, hard ${Math.round(hard * 100)}% of shots`);

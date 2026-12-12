@@ -10,7 +10,7 @@
   const TILT = 0.6;
   const GZ = 58; // crossbar height (world units, drawn straight up)
   const KEEPER_KIT = [{ shirt: '#ffd43b', shorts: '#2b2b2b', socks: '#ffd43b' }, { shirt: '#63e6be', shorts: '#1b2a4a', socks: '#63e6be' }];
-  const NUMBERS = [7, 10, 9, 11];
+  const NUMBERS = [7, 10, 9, 11, 4, 5, 8, 6];
   function hash(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h); }
 
   PartyGames.football = {
@@ -21,6 +21,7 @@
       const view = new Map();
       const ballV = { x: 0, y: 0, spin: 0, trail: [] };
       const kickAt = new Map();
+      const switchAt = new Map(); // body id -> time control switched to it
       const flashes = new Map();
       const pops = [];
       const fx = PP.fx();
@@ -268,10 +269,18 @@
           const x = L.sx(e.v.x), y = L.sy(e.v.y);
           g.beginPath(); g.ellipse(x, y, L.u * 0.75, L.u * 0.27, 0, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,0.28)'; g.fill();
           if (e.kind === 'p') {
+            const human = !st.full || e.p.c;
             g.beginPath(); g.ellipse(x, y, L.u * 0.95, L.u * 0.36, 0, 0, Math.PI * 2);
-            g.strokeStyle = C.alpha(teams.colors[e.p.team], 0.95);
-            g.lineWidth = Math.max(2, L.u * 0.09);
+            g.strokeStyle = C.alpha(human ? '#ffffff' : teams.colors[e.p.team], human && st.full ? 0.95 : 0.6);
+            g.lineWidth = Math.max(human ? 2 : 1.5, L.u * (human ? 0.11 : 0.06));
+            if (human && st.full) { g.stroke(); g.strokeStyle = teams.colors[e.p.team]; g.lineWidth *= 0.5; }
             g.stroke();
+            // a ring pulses out from the footballer a human just switched to
+            const sw = clock - (switchAt.get(e.p.id) || -9);
+            if (sw < 0.45) {
+              g.beginPath(); g.ellipse(x, y, L.u * (0.95 + sw * 3), L.u * (0.36 + sw * 1.1), 0, 0, Math.PI * 2);
+              g.strokeStyle = C.alpha('#ffffff', 1 - sw / 0.45); g.lineWidth = 2; g.stroke();
+            }
           }
         }
 
@@ -283,12 +292,13 @@
           e.v.walk += dt * (4 + sp / 30);
           if (e.kind === 'p') {
             const p = e.p;
-            const meta = api.player(p.id);
+            const ctrl = st.full ? p.c : p.id;
+            const meta = ctrl ? api.player(ctrl) : null;
             const pose = playerPose(p);
             const lk = looks(p.id);
             PP.footballer.draw(g, x, y, L.u, {
               shirt: teams.colors[p.team], shorts: '#f8f9fa', socks: teams.colors[p.team],
-              ...lk, number: NUMBERS[st.players.indexOf(p) % 4],
+              ...lk, number: NUMBERS[st.players.indexOf(p) % NUMBERS.length],
               face: [p.fx, p.fy], walk: e.v.walk, moving: Math.min(1, sp / 220), pose,
               dir: p.fx >= 0 ? 1 : -1, blink: (clock + hash(p.id) % 5) % 3.7 < 0.12,
               flash: Math.max(0, (flashes.get(p.id) || -9) + 0.25 - clock) * 3, t: clock,
@@ -308,7 +318,7 @@
               g.fillStyle = p.st < 0.3 ? '#ff6b6b' : '#69db7c';
               g.fillRect(x - bw / 2, y + L.u * 0.72, bw * p.st, 3);
             }
-            tags.push([meta.name, x, y - L.u * 3.15, teams.colors[p.team]]);
+            if (meta) tags.push([meta.name, x, y - L.u * 3.15, teams.colors[p.team], st.full]);
           } else {
             const k = e.k;
             const lk = looks('keeper' + k.team);
@@ -327,7 +337,13 @@
         drawGoalFront(g, 1);
 
         const tagSize = Math.max(11, L.u * 0.42);
-        for (const [name, x, y, col] of tags) draw.pill(g, name, x, y, tagSize, C.dark(col, 0.25), '#fff');
+        for (const [name, x, y, col, arrow] of tags) {
+          draw.pill(g, name, x, y, tagSize, C.dark(col, 0.25), '#fff');
+          if (arrow) { // little pointer so you can find your player among the computer ones
+            g.beginPath(); g.moveTo(x - tagSize * 0.35, y + tagSize * 0.62); g.lineTo(x + tagSize * 0.35, y + tagSize * 0.62); g.lineTo(x, y + tagSize * 1.05); g.closePath();
+            g.fillStyle = C.dark(col, 0.25); g.fill();
+          }
+        }
 
         fx.draw(g, dt);
         drawFrontCrowd(g, w, h, low);
@@ -408,7 +424,7 @@
           g.fillStyle = C.alpha(col, 0.85 * ease.clamp01(t * 4));
           g.fillRect(0, L.cy - bh / 2, w, bh);
           draw.bigText(g, 'GOAL!', w / 2, L.cy - bh * 0.08, big * 0.15 * Math.max(0.2, s), '#fff', 'rgba(0,0,0,0.45)');
-          const who = goalInfo.own ? 'Own goal!' : goalInfo.id ? `${api.player(goalInfo.id).name} scores!` : '';
+          const who = goalInfo.own ? 'Own goal!' : goalInfo.id ? `${api.player(goalInfo.id).name} scores!` : st.full ? `${teams.names[goalInfo.team]} team scores!` : '';
           if (who && t > 0.3) draw.text(g, who, w / 2, L.cy + bh * 0.32, Math.round(big * 0.035), '#fff');
         }
         if (st.golden && st.phase === 'play' && clock - goldenAt < 3) {
@@ -466,7 +482,7 @@
           if (st.poss === t) { // possession dot
             g.beginPath(); g.arc(s < 0 ? bx - 10 : bx + bw + 10, cy, 5, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
           }
-          const names = st.players.filter((p) => p.team === t).map((p) => api.player(p.id).name).join(' · ');
+          const names = st.players.filter((p) => p.team === t && (st.full ? p.c : true)).map((p) => api.player(st.full ? p.c : p.id).name).join(' · ');
           draw.text(g, names, s < 0 ? bx + bw / 2 : bx + bw / 2, hudH * 0.86, 12, C.light(col, 0.4));
         });
       }
@@ -495,6 +511,7 @@
               const p = s.players.find((q) => q.id === e.id);
               if (p) { const [x, y] = at(p.x, p.y); pops.push({ str: 'TACKLE!', x, y: y - L.u * 3.4, c: '#ffd43b', size: Math.max(16, L.u * 0.7), t0: clock }); }
             } else if (e.e === 'won' || e.e === 'steal') sfx.lock();
+            else if (e.e === 'switch') { switchAt.set(e.id, clock); sfx.beep(880, 0.05, 'sine', 0.05); }
             else if (e.e === 'dive') sfx.dash();
             else if (e.e === 'save') {
               sfx.reveal();

@@ -7,6 +7,11 @@
  *   without the ball: TACKLE (slide)                         · STEAL (quick poke) · SPRINT
  * Matches last 2/3/5 minutes; a draw at full time goes to golden goal.
  *
+ * Modes: "One each" = only the humans (+ the two computer keepers).
+ *        "Full team" = 5-a-side: 4 outfield + keeper per team; humans control one footballer each, the computer
+ *        runs the rest. Without the ball the middle button is SWITCH (to the teammate nearest the ball); control
+ *        jumps to the receiver of a pass and to a computer teammate who wins the ball.
+ *
  * World units: the pitch is 1000 x 600, centre (0, 0). Team 0 (Red) defends the left goal (x = -500)
  * and attacks right; team 1 (Blue) the opposite.
  */
@@ -37,24 +42,43 @@ const KEEPERS = {
 };
 
 const sideOf = (team) => (team === 0 ? 1 : -1); // direction a team attacks in x
+const OUTFIELD = 4; // outfield players per team in Full team mode
+// Full team formation slots in attack coordinates: x -1 = own goal .. 1 = their goal, y -1 .. 1 across the pitch
+const SLOTS = [[-0.62, -0.42], [-0.62, 0.42], [0.05, -0.45], [0.05, 0.45]];
+const AI_SPEED = 0.9; // computer outfielders run a little slower than humans
 
 class Football {
   constructor(ctx) {
     this.ctx = ctx;
     this.matchLen = Number(ctx.options.time) || 180;
     this.skill = KEEPERS[ctx.options.keeper] || KEEPERS.normal;
-    this.ps = ctx.players.map((p, i) => ({
-      id: p.id, team: p.team === 1 ? 1 : 0, idx: i,
+    this.full = ctx.options.mode === 'full';
+    const humans = ctx.players.map((p) => ({ pid: p.id, team: p.team === 1 ? 1 : 0, attacking: null, goals: 0, body: null }));
+    // safety net: rooms.js already enforces even teams, but never let a team be empty
+    if (humans.length >= 2 && humans.every((h) => h.team === humans[0].team)) humans[humans.length - 1].team = 1 - humans[0].team;
+    // bodies (footballers). One each: one per human, id = player id. Full team: 4 outfield per team, the rest computer-run.
+    const body = (id, team, ctrl) => ({
+      id, team, ctrl,
       x: 0, y: 0, vx: 0, vy: 0, r: R, m: 1,
       jx: 0, jy: 0, fx: 1, fy: 0,
       sprintHeld: false, sprinting: false, stamina: 1, tired: false,
       charging: false, charge: 0,
       slideT: 0, downT: 0, stunT: 0, cd: 0, kickCd: 0,
-      attacking: null, goals: 0,
-    }));
-    // safety net: rooms.js already enforces even teams, but never let a team be empty
-    if (this.ps.length >= 2 && this.ps.every((p) => p.team === this.ps[0].team)) this.ps[this.ps.length - 1].team = 1 - this.ps[0].team;
-    this.byId = new Map(this.ps.map((p) => [p.id, p]));
+      attacking: null, slot: 0, aiT: Math.random() * 0.15,
+    });
+    this.ps = humans.map((h) => (h.body = body(h.pid, h.team, h.pid)));
+    if (this.full) {
+      let n = 0;
+      for (const t of [0, 1]) {
+        const mine = this.ps.filter((p) => p.team === t);
+        // humans take the forward slots (2, 3), the computer fills the defence first
+        const free = [2, 3, 0, 1];
+        mine.forEach((p) => { p.slot = free.shift(); });
+        while (mine.length < OUTFIELD) { const p = body('ai' + n++, t, null); p.slot = free.shift(); mine.push(p); this.ps.push(p); }
+      }
+    }
+    this.hum = new Map(humans.map((h) => [h.pid, h]));
+    this.byId = new Map(humans.map((h) => [h.pid, h.body])); // player id -> footballer they control
     this.keepers = [0, 1].map((team) => ({
       team, x: 0, y: 0, vx: 0, vy: 0, r: KR, m: 3,
       homeX: -sideOf(team) * (HW - 26), out: sideOf(team),
@@ -76,28 +100,28 @@ class Football {
 
   start() {
     this.placeKickoff(0);
-    for (const p of this.ps) this.padUi(p, true);
   }
 
   // ---------------------------------------------------------------- phone UI
-  padUi(p, force) {
-    const att = this.poss === null ? p.team === this.kickoffTeam : this.poss === p.team;
-    if (!force && att === p.attacking) return;
-    p.attacking = att;
-    this.ctx.ui(p.id, {
+  padUi(h, force) {
+    const att = this.poss === null ? h.team === this.kickoffTeam : this.poss === h.team;
+    h.body.attacking = att;
+    if (!force && att === h.attacking) return;
+    h.attacking = att;
+    this.ctx.ui(h.pid, {
       mode: 'pad',
       stick: true,
       landscape: true,
       buttons: att
         ? [{ id: 'b', label: 'SHOOT', icon: 'target' }, { id: 'a', label: 'PASS', icon: 'pass' }, { id: 'sprint', label: 'SPRINT', icon: 'bolt' }]
-        : [{ id: 'b', label: 'TACKLE', icon: 'shield' }, { id: 'a', label: 'STEAL', icon: 'fist' }, { id: 'sprint', label: 'SPRINT', icon: 'bolt' }],
-      hint: att ? 'Your ball! Hold SHOOT for power' : 'Win the ball back!',
+        : [{ id: 'b', label: 'TACKLE', icon: 'shield' }, this.full ? { id: 'a', label: 'SWITCH', icon: 'swap' } : { id: 'a', label: 'STEAL', icon: 'fist' }, { id: 'sprint', label: 'SPRINT', icon: 'bolt' }],
+      hint: att ? 'Your ball! Hold SHOOT for power' : this.full ? 'Win it back! SWITCH = player nearest the ball' : 'Win the ball back!',
     });
   }
   setPoss(team) {
     if (team === this.poss) return;
     this.poss = team;
-    for (const p of this.ps) this.padUi(p);
+    for (const h of this.hum.values()) this.padUi(h);
   }
 
   // ---------------------------------------------------------------- kickoff
@@ -107,9 +131,12 @@ class Football {
     for (const t of [0, 1]) {
       const mates = this.ps.filter((p) => p.team === t);
       const dir = -sideOf(t); // own half
+      // humans first, so a human takes the kick-off
+      mates.sort((a, b) => (a.ctrl ? 0 : 1) - (b.ctrl ? 0 : 1) || a.slot - b.slot);
       mates.forEach((p, i) => {
         const spread = mates.length === 1 ? 0 : i === 0 ? -1 : 1;
         if (t === team && i === 0) { p.x = dir * 34; p.y = 0; } // kick-off taker at the ball
+        else if (this.full) { const [sx, sy] = SLOTS[p.slot]; p.x = dir * (sx < 0 ? 300 : t === team ? 110 : 150); p.y = sy * 190; }
         else { p.x = dir * (t === team ? 120 : 200); p.y = spread * 110; }
         Object.assign(p, { vx: 0, vy: 0, fx: -dir, fy: 0, slideT: 0, downT: 0, stunT: 0, charging: false, charge: 0 });
       });
@@ -118,13 +145,14 @@ class Football {
     this.lastTouch = null;
     this.lastPlayer = null;
     this.poss = null;
-    for (const p of this.ps) this.padUi(p, true);
+    for (const h of this.hum.values()) this.padUi(h, true);
   }
 
   // ---------------------------------------------------------------- input
   input(pid, d) {
-    const p = this.byId.get(pid);
-    if (!p || !d) return;
+    const h = this.hum.get(pid);
+    if (!h || !d) return;
+    const p = h.body;
     if (Array.isArray(d.j)) {
       let x = Number(d.j[0]), y = Number(d.j[1]);
       if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -139,26 +167,71 @@ class Football {
     const live = this.phase === 'play';
     if (d.b === 'b') {
       if (down) {
-        if (p.attacking) { p.charging = true; p.charge = 0; }
+        if (h.attacking) { p.charging = true; p.charge = 0; }
         else if (live) this.tackle(p);
       } else if (p.charging) {
         p.charging = false;
         if (live) this.shoot(p, p.charge);
         p.charge = 0;
       }
-    } else if (d.b === 'a' && down && live) {
-      if (p.attacking) this.pass(p);
-      else this.steal(p);
+    } else if (d.b === 'a' && down) {
+      if (h.attacking) { if (live) this.pass(p); }
+      else if (this.full) this.switchTo(h);
+      else if (live) this.steal(p);
     }
+  }
+
+  buzz(p, pattern) { if (p.ctrl) this.ctx.buzz(p.ctrl, pattern); }
+
+  /** Move a human's control to another footballer (default: the free teammate nearest the ball). */
+  switchTo(h, target) {
+    const old = h.body;
+    if (!target) {
+      const b = this.ball;
+      let best = Infinity;
+      for (const q of this.ps) {
+        if (q.team !== h.team || q.ctrl || q === old) continue;
+        // ball distance, with a bonus for players goal-side of the ball (they can defend facing it)
+        const d = Math.hypot(q.x - b.x, q.y - b.y) - ((q.x - b.x) * -sideOf(h.team) > 0 ? 40 : 0);
+        if (d < best) { best = d; target = q; }
+      }
+    }
+    if (!target || target.ctrl || target === old) return false;
+    target.ctrl = h.pid;
+    old.ctrl = null;
+    target.jx = old.jx; target.jy = old.jy;
+    if (Math.hypot(old.jx, old.jy) > 0.25) { const m = Math.hypot(old.jx, old.jy); target.fx = old.jx / m; target.fy = old.jy / m; }
+    target.sprintHeld = old.sprintHeld;
+    target.cd = Math.max(target.cd, old.cd);
+    target.attacking = h.attacking;
+    target.charging = false; target.charge = 0;
+    old.charging = false; old.charge = 0; old.sprintHeld = false; old.jx = old.jy = 0; old.aiT = 0.25;
+    h.body = target;
+    this.byId.set(h.pid, target);
+    this.events.push({ e: 'switch', id: target.id, c: h.pid });
+    this.ctx.buzz(h.pid, 15);
+    return true;
   }
 
   canAct(p) { return p.stunT <= 0 && p.downT <= 0 && p.slideT <= 0 && this.ball.held < 0; }
   inReach(p, extra = 0) { return Math.hypot(this.ball.x - p.x, this.ball.y - p.y) < REACH + extra; }
 
   touch(p) {
+    const won = this.poss !== p.team;
     this.lastTouch = p.id;
     this.lastPlayer = p.id; // keepers don't count here, so a shot parried in still belongs to the shooter
     this.setPoss(p.team);
+    // Full team: a computer teammate who wins the ball hands it to the nearest human on that team
+    // (unless that human is right there fighting for the ball too)
+    if (this.full && won && !p.ctrl && this.phase === 'play') {
+      let best = null;
+      for (const h of this.hum.values()) {
+        if (h.team !== p.team) continue;
+        const d = Math.hypot(h.body.x - p.x, h.body.y - p.y);
+        if (!best || d < best.d) best = { h, d };
+      }
+      if (best && Math.hypot(best.h.body.x - this.ball.x, best.h.body.y - this.ball.y) > 70) this.switchTo(best.h, p);
+    }
   }
 
   kickBall(p, dx, dy, speed) {
@@ -186,7 +259,7 @@ class Football {
     }
     this.kickBall(p, dx, dy, SHOT_MIN + (SHOT_MAX - SHOT_MIN) * power);
     this.events.push({ e: 'kick', id: p.id, p: r1(power) });
-    this.ctx.buzz(p.id, power > 0.7 ? 45 : 25);
+    this.buzz(p, power > 0.7 ? 45 : 25);
   }
 
   pass(p) {
@@ -204,11 +277,13 @@ class Football {
       const tx = best.q.x + best.q.vx * lead, ty = best.q.y + best.q.vy * lead;
       this.kickBall(p, tx - this.ball.x, ty - this.ball.y, clamp(best.dist * 1.5 + 220, 380, 820));
       this.events.push({ e: 'pass', id: p.id, to: best.q.id });
+      // control jumps to the receiver of a pass
+      if (this.full && p.ctrl && !best.q.ctrl) this.switchTo(this.hum.get(p.ctrl), best.q);
     } else {
       this.kickBall(p, p.fx, p.fy, 470);
       this.events.push({ e: 'kick', id: p.id, p: 0 });
     }
-    this.ctx.buzz(p.id, 20);
+    this.buzz(p, 20);
   }
 
   tackle(p) {
@@ -218,18 +293,18 @@ class Football {
     p.vy = p.fy * 540;
     p.cd = TACKLE_CD;
     p.charging = false;
-    this.ctx.cooldown(p.id, 'b', TACKLE_CD);
+    if (p.ctrl) this.ctx.cooldown(p.ctrl, 'b', TACKLE_CD);
     this.events.push({ e: 'tackle', id: p.id });
   }
 
   steal(p) {
     if (p.cd > 0 || !this.canAct(p)) return;
     p.cd = STEAL_CD;
-    this.ctx.cooldown(p.id, 'a', STEAL_CD);
+    if (p.ctrl) this.ctx.cooldown(p.ctrl, 'a', STEAL_CD);
     this.events.push({ e: 'steal', id: p.id });
     if (this.inReach(p, 14)) {
       this.kickBall(p, p.fx, p.fy, 300);
-      this.ctx.buzz(p.id, 30);
+      this.buzz(p, 30);
     }
   }
 
@@ -268,7 +343,7 @@ class Football {
     this.t = ts(4);
     this.winner = this.score[0] === this.score[1] ? null : this.score[0] > this.score[1] ? 0 : 1;
     this.events.push({ e: 'fulltime', team: this.winner });
-    for (const p of this.ps) this.ctx.buzz(p.id, p.team === this.winner ? [60, 40, 60, 40, 120] : 150);
+    for (const h of this.hum.values()) this.ctx.buzz(h.pid, h.team === this.winner ? [60, 40, 60, 40, 120] : 150);
   }
 
   /** After a goal: players slow down and celebrate, the ball rolls on in the net. */
@@ -285,6 +360,7 @@ class Football {
   physics(dt) {
     const sub = 2;
     const h = dt / sub;
+    if (this.full) this.pickChasers();
     for (let s = 0; s < sub; s++) {
       for (const p of this.ps) this.movePlayer(p, h);
       for (const k of this.keepers) this.moveKeeper(k, h);
@@ -298,7 +374,8 @@ class Football {
     p.cd = Math.max(0, p.cd - h);
     p.kickCd = Math.max(0, p.kickCd - h);
     if (p.charging) p.charge = Math.min(CHARGE_T, p.charge + h);
-    const live = this.ctx.isConnected(p.id);
+    let live = !!p.ctrl && this.ctx.isConnected(p.ctrl);
+    if (this.full && !live) { this.aiThink(p, h); live = true; } // computer footballer (or a disconnected human's)
     if (p.stunT > 0) { p.stunT -= h; phys.damp(p, 8, h); }
     else if (p.slideT > 0) {
       p.slideT -= h;
@@ -314,7 +391,7 @@ class Football {
       if (p.stamina <= 0.02) p.tired = true;
       if (p.tired && p.stamina > 0.3) p.tired = false;
       p.sprinting = p.sprintHeld && moving && !p.tired && !p.charging;
-      const max = p.sprinting ? SPRINTV : p.charging ? MAXV * 0.7 : MAXV;
+      const max = (p.sprinting ? SPRINTV : p.charging ? MAXV * 0.7 : MAXV) * (p.ctrl && this.ctx.isConnected(p.ctrl) ? 1 : this.full ? AI_SPEED : 1);
       [p.vx, p.vy] = phys.clampLen(p.vx, p.vy, max);
       p.stamina = clamp(p.stamina + (p.sprinting ? -0.33 : 0.2) * h, 0, 1);
     }
@@ -421,7 +498,7 @@ class Football {
           if (victim.stunT !== undefined && victim.stunT <= 0 && victim.m === 1) {
             victim.stunT = 0.7;
             victim.charging = false;
-            this.ctx.buzz(victim.id, 80);
+            this.buzz(victim, 80);
             this.events.push({ e: 'tackled', id: victim.id, by: sliding.id });
           }
         }
@@ -513,15 +590,118 @@ class Football {
 
   goal(team) {
     this.score[team]++;
-    const scorer = this.byId.get(this.lastPlayer);
+    const scorer = this.ps.find((p) => p.id === this.lastPlayer);
     const own = !!scorer && scorer.team !== team;
-    if (scorer && !own) scorer.goals++;
-    this.events.push({ e: 'goal', team, id: scorer ? scorer.id : null, own });
-    for (const p of this.ps) this.ctx.buzz(p.id, p.team === team ? [80, 40, 80] : 200);
+    const h = scorer && scorer.ctrl ? this.hum.get(scorer.ctrl) : null;
+    if (h && !own) h.goals++;
+    this.events.push({ e: 'goal', team, id: h ? h.pid : null, k: scorer ? scorer.id : null, own });
+    for (const q of this.hum.values()) this.ctx.buzz(q.pid, q.team === team ? [80, 40, 80] : 200);
     this.phase = 'goal';
     this.t = ts(3.2);
     this.kickoffTeam = 1 - team; // the team that conceded kicks off
     for (const p of this.ps) { p.charging = false; p.charge = 0; }
+  }
+
+  // ---------------------------------------------------------------- computer footballers (Full team)
+  /** One chaser per team goes for the ball when the team doesn't have it under control; the rest keep shape. */
+  pickChasers() {
+    const b = this.ball;
+    this.chaser = [null, null];
+    for (const t of [0, 1]) {
+      const near = this.ps.some((q) => q.team === t && Math.hypot(q.x - b.x, q.y - b.y) < REACH + 6);
+      if (this.poss === t && near) continue;
+      let best = Infinity;
+      for (const q of this.ps) {
+        if (q.team !== t || (q.ctrl && this.ctx.isConnected(q.ctrl))) continue;
+        const d = Math.hypot(q.x - b.x, q.y - b.y);
+        if (d < best) { best = d; this.chaser[t] = q; }
+      }
+    }
+  }
+
+  aiThink(p, h) {
+    p.aiT -= h;
+    if (p.aiT > 0 || p.stunT > 0 || p.downT > 0 || p.slideT > 0) return;
+    p.aiT = 0.1 + Math.random() * 0.08;
+    const b = this.ball;
+    const dir = sideOf(p.team);
+    const gx = dir * HW;
+    const dBall = Math.hypot(b.x - p.x, b.y - p.y);
+    const steer = (tx, ty, slow = 50) => {
+      const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+      const k = d < 6 ? 0 : Math.min(1, d / slow);
+      p.jx = d ? (dx / d) * k : 0; p.jy = d ? (dy / d) * k : 0;
+      if (k > 0.25) { p.fx = dx / d; p.fy = dy / d; }
+      return d;
+    };
+    const opps = this.ps.filter((q) => q.team !== p.team);
+    const nearestOpp = (x, y) => opps.reduce((m, q) => Math.min(m, Math.hypot(q.x - x, q.y - y)), Infinity);
+    p.sprintHeld = false;
+
+    // with the ball
+    if (dBall < REACH + 2 && this.poss === p.team && this.lastTouch === p.id && b.held < 0) {
+      const distG = Math.hypot(gx - b.x, b.y);
+      if (distG < 250 && Math.abs(b.y) < 190 && p.kickCd <= 0 && (distG < 150 || nearestOpp(p.x, p.y) > 45 || Math.random() < 0.3)) {
+        const ty = (Math.random() * 2 - 1) * GH * 0.65;
+        const m = Math.hypot(gx - b.x, ty - b.y);
+        p.fx = (gx - b.x) / m; p.fy = (ty - b.y) / m;
+        this.shoot(p, CHARGE_T * (0.45 + Math.random() * 0.55));
+        return;
+      }
+      if (nearestOpp(p.x, p.y) < 70 && p.kickCd <= 0) {
+        // under pressure: pass to the most open teammate ahead (humans first)
+        let best = null;
+        for (const q of this.ps) {
+          if (q.team !== p.team || q === p) continue;
+          const ahead = (q.x - p.x) * dir;
+          const score = nearestOpp(q.x, q.y) + ahead * 0.4 + (q.ctrl ? 60 : 0);
+          if (!best || score > best.score) best = { q, score };
+        }
+        if (best && best.score > 90) {
+          const dx = best.q.x - p.x, dy = best.q.y - p.y, m = Math.hypot(dx, dy) || 1;
+          p.jx = dx / m; p.jy = dy / m; p.fx = p.jx; p.fy = p.jy;
+          this.pass(p);
+          return;
+        }
+      }
+      // dribble at goal, drifting away from the nearest defender
+      let ty = b.y * 0.6;
+      const blocker = opps.find((q) => (q.x - p.x) * dir > 0 && (q.x - p.x) * dir < 120 && Math.abs(q.y - p.y) < 50);
+      if (blocker) ty = p.y + (p.y > blocker.y ? 1 : -1) * 120;
+      steer(gx, clamp(ty, -HH + 40, HH - 40), 1);
+      return;
+    }
+
+    // chase the ball
+    if (this.chaser && this.chaser[p.team] === p) {
+      const lead = clamp(dBall / 500, 0.05, 0.35);
+      steer(b.x + b.vx * lead - dir * 10, b.y + b.vy * lead, 1);
+      p.sprintHeld = dBall > 160 && p.stamina > 0.5;
+      const carrier = opps.find((q) => Math.hypot(q.x - b.x, q.y - b.y) < REACH);
+      if (carrier && p.cd <= 0 && b.held < 0) {
+        if (dBall < REACH + 12 && Math.random() < 0.5) {
+          p.fx = dir; p.fy = 0;
+          this.steal(p);
+        } else if (dBall < 65 && Math.random() < 0.22) {
+          const m = Math.hypot(b.x - p.x, b.y - p.y) || 1;
+          p.fx = (b.x - p.x) / m; p.fy = (b.y - p.y) / m;
+          this.tackle(p);
+        }
+      }
+      return;
+    }
+
+    // keep shape: formation slot, shifted with the ball
+    const att = this.poss === p.team;
+    const [sx, sy] = SLOTS[p.slot] || [0, 0];
+    let tx = dir * sx * HW * 0.72 + b.x * 0.5 + dir * (att ? 90 : -50);
+    let ty = sy * HH * 0.72 + b.y * 0.3;
+    if (sx < 0 && !att) tx = Math.min(tx * dir, b.x * dir - 40) * dir; // defenders stay goal-side of the ball
+    tx = clamp(tx, -HW + 50, HW - 50);
+    ty = clamp(ty, -HH + 30, HH - 30);
+    const d = steer(tx, ty, 70);
+    if (d < 20) { const m = Math.hypot(b.x - p.x, b.y - p.y) || 1; p.fx = (b.x - p.x) / m; p.fy = (b.y - p.y) / m; }
+    p.sprintHeld = d > 220 && p.stamina > 0.6;
   }
 
   // ---------------------------------------------------------------- output
@@ -538,8 +718,9 @@ class Football {
       winner: this.winner,
       field: { HW, HH, GH, GD, R, BR, KR, POST },
       ball: { x: r1(b.x), y: r1(b.y), vx: r1(b.vx), vy: r1(b.vy), held: b.held },
+      full: this.full,
       players: this.ps.map((p) => ({
-        id: p.id, team: p.team,
+        id: p.id, c: p.ctrl, team: p.team,
         x: r1(p.x), y: r1(p.y), vx: r1(p.vx), vy: r1(p.vy),
         fx: r1(p.fx), fy: r1(p.fy),
         sp: p.sprinting, st: r1(p.stamina), ch: p.charging ? r1(p.charge / CHARGE_T) : 0,
@@ -555,13 +736,12 @@ class Football {
 
   results() {
     const w = this.winner;
-    return this.ps
-      .slice()
+    return [...this.hum.values()]
       .sort((a, b) => (a.team === w ? 0 : 1) - (b.team === w ? 0 : 1) || b.goals - a.goals)
       .map((p) => {
         const us = this.score[p.team], them = this.score[1 - p.team];
         const res = us > them ? 'Won' : us < them ? 'Lost' : 'Drew';
-        return { id: p.id, detail: `${res} ${us}–${them}${p.goals ? ` · ${p.goals} goal${p.goals > 1 ? 's' : ''}` : ''}` };
+        return { id: p.pid, detail: `${res} ${us}–${them}${p.goals ? ` · ${p.goals} goal${p.goals > 1 ? 's' : ''}` : ''}` };
       });
   }
 }
@@ -570,7 +750,7 @@ module.exports = {
   id: 'football',
   name: 'Football',
   icon: '⚽',
-  desc: '1v1 or 2v2 with computer goalkeepers. Pass, power shots, slide tackles.',
+  desc: '1v1 or 2v2. Just you, or full 5-a-side teams with computer teammates. Pass, power shots, slide tackles.',
   controls: 'Joystick + 3 buttons',
   min: 2,
   max: 4,
@@ -580,22 +760,25 @@ module.exports = {
     'With the ball: PASS, or hold SHOOT to power up and release to shoot.',
     'Without it: TACKLE slides into the ball, STEAL is a quick poke.',
     'SPRINT uses stamina. A draw at full time goes to golden goal: next goal wins.',
+    'Full team: the computer plays your teammates. SWITCH jumps to the one nearest the ball; a pass takes you with it.',
   ],
   controlsHelp: [
     { k: '🕹️', t: 'Run and aim' },
     { k: 'SHOOT', t: 'Hold to power up, release to shoot' },
     { k: 'PASS', t: 'Pass to your teammate (or a short kick)' },
     { k: 'TACKLE', t: 'Slide tackle to win the ball' },
-    { k: 'STEAL', t: 'Quick poke at the ball' },
+    { k: 'STEAL', t: 'Quick poke at the ball (One each)' },
+    { k: 'SWITCH', t: 'Control the teammate nearest the ball (Full team)' },
     { k: 'SPRINT', t: 'Run faster (uses stamina)' },
   ],
   teams: { count: 2, names: ['Red', 'Blue'], colors: ['#ff5d73', '#4dabf7'], balanced: true },
   characters: null,
   options: [
+    { id: 'mode', label: 'Teams', def: 'one', choices: [{ v: 'one', label: 'One each' }, { v: 'full', label: 'Full team (5-a-side)' }] },
     { id: 'time', label: 'Match length', def: 180, choices: [{ v: 120, label: '2 min' }, { v: 180, label: '3 min' }, { v: 300, label: '5 min' }] },
     { id: 'keeper', label: 'Goalkeepers', def: 'normal', choices: [{ v: 'easy', label: 'Easy' }, { v: 'normal', label: 'Normal' }, { v: 'hard', label: 'Hard' }] },
   ],
   create: (ctx) => new Football(ctx),
   // exported for tests
-  _const: { HW, HH, GH, GD, R, BR, KR, REACH, KEEPERS },
+  _const: { HW, HH, GH, GD, R, BR, KR, REACH, KEEPERS, OUTFIELD },
 };
