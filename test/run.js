@@ -524,6 +524,67 @@ function unitTests() {
       ok('bombs: CPU matches finish, one bomb limit, walking off bombs, blasts kill');
     }
 
+    // ---------------- Paint Turf
+    {
+      const PT = byId.paint;
+      const teamsCtx = (n) => ({ players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, color: '#fff', team: i % 2 })), options: { mode: 'teams', time: 60, cpu: 4 }, isConnected: () => false, teams: { names: PT.teams.names, colors: PT.teams.colors } });
+      for (const extra of [{ options: { time: 60, cpu: 4 }, isConnected: () => false }, teamsCtx]) {
+        for (const n of [1, 2, 4]) {
+          const { res } = simulate(PT, n, () => {}, 200, extra);
+          if (typeof extra === 'function') assert(/team \d/.test(res[0].detail), res[0].detail);
+          assert(/% painted · \d+ splats?$/.test(res[0].detail), res[0].detail);
+        }
+      }
+      const c = fakeCtx(2, { options: { time: 60, cpu: 0 } });
+      const g = PT.create(c);
+      g.start();
+      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.label), ['SPLAT', 'DASH']);
+      while (g.phase !== 'play') g.tick(1 / 30);
+      const before = g.shares()[0] || 0;
+      g.input('p0', { j: [0, -1] });
+      for (let i = 0; i < 45; i++) g.tick(1 / 30);
+      assert((g.shares()[0] || 0) > before + 0.5, 'running paints the floor');
+      const [a, b] = g.ps;
+      a.x = 200; a.y = 700; a.fx = 1; a.fy = 0; b.x = 460; b.y = 700; b.vx = b.vy = 0;
+      g.input('p1', { j: [0, 0] });
+      g.input('p0', { j: [0, 0] });
+      g.input('p0', { b: 'splat', p: 1 });
+      for (let i = 0; i < 20; i++) g.tick(1 / 30);
+      assert(b.stunT > 0, 'a paint bomb splats whoever it lands on');
+      assert.strictEqual(g.grid[g.cellOf(460, 700)], 0, 'and paints their spot');
+      ok('paint: FFA + team matches finish, rolling paints, paint bombs splat');
+    }
+
+    // ---------------- Hot Potato
+    {
+      const HP = byId.potato;
+      for (const n of [1, 2, 4, 6]) {
+        const { res } = simulate(HP, n, () => {}, 400, { options: { cpu: 4, fuse: 'short' }, isConnected: () => false });
+        assert(res.filter((r) => r.detail.startsWith('Survivor')).length <= 1, 'one survivor at most');
+      }
+      const c = fakeCtx(3, { options: { cpu: 0, fuse: 'normal' } });
+      const g = HP.create(c);
+      g.start();
+      while (g.phase !== 'play') g.tick(1 / 30);
+      const [a, b, d] = g.ps;
+      g.holder = a; a.from = null;
+      a.x = 300; a.y = 600; b.x = 300 + 2 * 20 + 2; b.y = 600; d.x = 1100; d.y = 100;
+      g.tick(1 / 30);
+      assert.strictEqual(g.holder, b, 'touching passes the bomb');
+      for (let i = 0; i < 40; i++) g.tick(1 / 30);
+      assert.strictEqual(g.holder, b, 'no instant pass-back to the giver');
+      // a throw that misses comes back to the thrower
+      b.x = 640; b.y = 650; b.fx = -1; b.fy = 0; a.x = 1200; a.y = 100;
+      g.input('p1', { b: 'throw', p: 1 });
+      assert.strictEqual(g.holder, null, 'thrown');
+      for (let i = 0; i < 90 && !g.holder; i++) g.tick(1 / 30);
+      assert.strictEqual(g.holder, b, 'a missed throw flies back');
+      g.fuse = 0.01;
+      g.tick(1 / 30);
+      assert(!b.alive && g.phase === 'boom', 'the holder explodes when the fuse runs out');
+      ok('potato: games finish with one survivor, tag, no pass-back, boomerang throw, boom');
+    }
+
     const easy = rate('easy'), hard = rate('hard');
     assert(easy > hard + 0.12 && hard > 0.05 && easy < 0.9, `keeper rates easy ${easy} hard ${hard}`);
     ok(`football keepers: easy concedes ${Math.round(easy * 100)}%, hard ${Math.round(hard * 100)}% of shots`);

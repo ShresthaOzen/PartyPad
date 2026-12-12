@@ -9,6 +9,8 @@ module.exports = [
   require('./fighter'),
   require('./tanks'),
   require('./bombs'),
+  require('./paint'),
+  require('./potato'),
   require('./snake'),
   require('./quiz'),
   require('./tap'),
