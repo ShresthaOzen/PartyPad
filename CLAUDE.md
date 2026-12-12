@@ -48,37 +48,25 @@ AirConsole-style party game site for Ozen and his friends. A laptop/TV browser i
 1. Which existing files you will touch. 2. The diff (small, focused, no full rewrites of working code).
 3. Any new dependency and why. 4. What Ozen should test manually.
 
-## Roadmap (build one game at a time, test it with friends before the next)
-0. Done: controller upgrade (nearest-button touch zone, slide between buttons, multi-touch, following joystick, icons).
-   Visual overhaul: the first Sumo restyle (round "buddy" blobs) was rejected: "just 2 circles pushing is no fun".
-   Ozen wants **real character design** (full-body characters with limbs and animation) and **different arenas for visual fun**.
-   Sumo v2 built (waiting for Ozen's verdict): cartoon sumo wrestlers + 3 arenas via an Arena option (Mix = changes each round).
-   Measured 60 FPS on the Iris Xe in the DevTools Chrome.
-   Then Snake / Quiz / Tap Rush / lobby, and restyle to Ozen's reference images whenever he sends them.
-1. **Football** ("One each" mode BUILT, waiting for Ozen's play-test; "Full team" mode next): top-down, Haxball-style,
-   2/3/5-minute matches, golden goal, teams via the setup screen. Server `server/games/football.js`, renderer
-   `public/js/games/football.js`, art `public/js/footballer.js`. Keeper skill tuned by simulation (easy ~55% of shots go in,
-   normal ~38%, hard ~24%); `npm test` checks the ladder.
-   Decided: **1v1 or 2v2 only** (exactly 2 or 4 players; 3 players can't start it). **Goalkeepers are a must** (Ozen, changed
-   from "no goalkeepers"). Decided: **computer-controlled keepers** for both teams in 1v1 and 2v2 (every human is an
-   outfield player); keeper skill as a VIP option.
-   Team modes: **"One each"** (only the humans + AI keepers) is built first; **"Full team"** (4 outfield + keeper per team, humans
-   switch between footballers, AI controls the rest) comes right after as a VIP option.
-   Buttons change with possession: with the ball PASS / SHOOT (hold to power) / SPRINT; without it SWITCH / TACKLE / SPRINT.
-   Control jumps to the receiver of a pass. Same scheme in both modes.
-2. **Fighter** (Street Fighter style): side view, characters with different specials, hit-stop and screen shake.
-   Decided: **1v1 with health bars**. Ozen wants the full move set: punches, kicks, jump, crouch, dodge, combos.
-   Controls must still fit joystick + 3 buttons: stick = walk / jump (up) / crouch (down) / block (hold back);
-   buttons PUNCH, KICK, DODGE; combos = button chains and stick+button specials. Discuss details before building.
-3. **Tank Battle**: top-down, bouncing bullets, destructible crates.
-4. **Bomb Arena**: Bomberman-style grid with power-ups.
-5. **Racing** (Ozen wants racing games): Kart Rush = top-down, whole track on one screen, joystick points where to drive,
-   GAS/DRIFT + ITEM, items as a VIP option, 3 laps; Leader Chase mode (camera follows the leader, fall off screen = lose a point).
-   Maybe later: Obstacle Dash (side-view lane runner). No split-screen. Tilt steering needs HTTPS (phones block motion sensors on http).
-   Open: where racing goes in the order vs Football/Fighter.
-Other ideas discussed: Paint Turf, Dodgeball, Hot Potato, Air Hockey, Slime Volley, Lava Rising, Space Arena, Zombie Survival (co-op),
-Mini Golf, Draw & Guess, Imposter, Bluff Trivia, Most Likely To, Would You Rather, Emoji Decode, Quick Draw, Memory Chain,
-Mini-game Gauntlet. Party games need new phone modes (text entry, drawing, voting).
+## Roadmap / status (Dec 2026 overnight build, all on branch controller-upgrade, waiting for Ozen's play-test)
+Ozen gave full permission to build everything overnight ("tons of good quality games"). Built and tested (`npm test`, 40 checks):
+- **Sumo v2**: cartoon wrestlers + 3 arenas (Mix option).
+- **Football**: "One each" (1v1/2v2, AI keepers, keeper skill option) and **"Full team"** 5-a-side (AI teammates,
+  SWITCH button, control jumps to pass receiver, AI winner hands over to nearest human). Exactly 2 or 4 players.
+- **Kart Rush** (`kart`): 3 tracks (City Ring, Himalaya Pass, Beach Eight), drift, items, computer karts, 3/5/7 laps.
+- **Brawl** (`fighter`): side-view fighter. Stick = walk/jump/crouch/block (hold back); PUNCH, KICK, DODGE (turns into
+  SUPER at full meter). Chains (jab-jab-hook-finisher), stick+button specials, juggles, hitstop, camera zoom.
+  3 fighters (Blaze, Rocky, Kiko), 3 stages, FFA or 2v2, CPU opponent for solo. Art: `public/js/brawler.js`.
+- **Tank Battle** (`tanks`): FIRE/DASH/MINE, bouncing bullets, crates, power-ups, 3 maps, bots with BFS pathing.
+- **Bomb Arena** (`bombs`): Bomberman-style, power-ups (bomb/fire/speed/kick), chain reactions, sudden death walls.
+- **Paint Turf** (`paint`): paint the most floor, SPLAT bombs + DASH splats, buckets = big roller, FFA or teams.
+- **Hot Potato** (`potato`): tag/throw the bomb before the secret fuse runs out; missed throws boomerang back.
+- Snake / Quiz / Tap Rush (older, not restyled yet).
+Every action game has a "computer players" option so 1–2 people still get a full match.
+Dev helper: `node tools/bots.js CODE gameId [players] [opts-json] [secs]` fakes phones to watch a game on the big screen.
+Next: Ozen's feedback from the play-test; restyle Snake/Quiz/Tap; ideas not built yet: Air Hockey, Slime Volley,
+Lava Rising, Dodgeball, Zombie Survival (co-op), Mini Golf, Draw & Guess, Imposter, Bluff Trivia, Most Likely To
+(party games need new phone modes: text entry, drawing, voting). Tilt steering needs HTTPS.
 
 ## Working style
 - Discuss and agree on the design before building anything big.

@@ -3,9 +3,21 @@
 Your own AirConsole-style party game site. One screen (laptop / PC / TV browser) is the console,
 everyone's phone is the controller. 1–8 players, no app to install.
 
-**Games:** 🥊 Sumo Bumpers (free-for-all or Red vs Blue, 3 wrestlers, 3 arenas) · ⚽ Football (1v1 or 2v2, computer
-goalkeepers, power shots, slide tackles, golden goal) · 🐍 Snake Arena · 🧠 Quick Quiz
-(includes Nepal questions) · ⚡ Tap Rush. Party points add up across games (1st 10, 2nd 7, 3rd 5 ...).
+**Games** (every action game fills empty seats with computer players, so even 1–2 people get a full match):
+
+| Game | What it is | Players |
+|---|---|---|
+| 🥊 Sumo Bumpers | Push friends off the ring. 3 wrestlers, 3 arenas, FFA or Red vs Blue | 2–8 |
+| ⚽ Football | Top-down football, computer keepers. "One each" or "Full team" (5-a-side, SWITCH between players) | 2 or 4 |
+| 🏎️ Kart Rush | Top-down racing, 3 tracks, drifting, items (nitro, oil, rockets, shield), computer karts | 1–6 |
+| 🥋 Brawl | Side-view fighter: combos, blocking, 2 specials + a super per fighter, 3 stages, FFA or 2v2 | 1–4 |
+| 🎯 Tank Battle | Arena shooter: bouncing bullets, mines, crates, power-ups, 3 maps, FFA or teams | 1–8 |
+| 💥 Bomb Arena | Grid bomber: chain reactions, power-ups, kicking bombs, sudden death | 1–8 |
+| 🎨 Paint Turf | Paint the most floor; paint bombs and dashes splat people, FFA or Pink vs Blue | 1–8 |
+| 🔥 Hot Potato | Tag people to get rid of the bomb before the secret fuse runs out | 1–8 |
+| 🐍 Snake Arena · 🧠 Quick Quiz (Nepal questions too) · ⚡ Tap Rush | Classic quick party games | 1–8 |
+
+Party points add up across games (1st 10, 2nd 7, 3rd 5 ...).
 
 ## Run it (2 minutes)
 
@@ -50,6 +62,10 @@ Phones:
 Testing without phones: open `/play` in another browser window (or an incognito window per player).
 Keyboard works as a controller: `WASD`/arrows = joystick or d-pad, `J`/`Space`, `K`, `L` = buttons,
 `1`–`4` = quiz answers, `A`/`D` = Tap Rush.
+
+Fake phones from the terminal (for watching a game on the big screen without anyone holding a phone):
+`node tools/bots.js ROOMCODE gameId [players] [options-json] [seconds]`, e.g.
+`node tools/bots.js ABCD kart 3 '{"track":"pass"}' 60`. Set `URL=http://localhost:3000` if needed.
 
 ## Add your own quiz questions
 
@@ -110,7 +126,8 @@ Copy `sumo` (server + renderer) as the template for action games.
 
 `npm test` checks the physics kit, simulates every game (including Sumo teams and characters), and runs
 a live multi-player socket session through join, setup, options, ready-up, play, results, play again,
-reconnects and kicks (29 checks).
+reconnects and kicks. Every game has its own simulation with computer players plus rule checks
+(football keeper difficulty ladder, kart track layout, brawl combos/blocking, tank bounces, bomb blasts...).
 
 ## Files
 
@@ -123,4 +140,8 @@ public/js/common.js    host graphics kit: canvas stage, low graphics, FPS, drawi
 public/js/play.js      phone controller: pad, d-pad, answers, tap, setup screen, keyboard
 public/js/host.js      big screen: lobby, setup, game, results
 public/js/games/*.js   per-game renderers
+public/js/art.js       art kit (cached layers, easing, colours, seeded random)
+public/js/wrestler.js  sumo wrestlers · footballer.js  top-down people (football, bombs, paint, potato)
+public/js/brawler.js   side-view fighters for Brawl
+tools/bots.js          fake phones for testing on the big screen
 ```

@@ -513,7 +513,7 @@ class Tanks {
 module.exports = {
   id: 'tanks',
   name: 'Tank Battle',
-  icon: '💣',
+  icon: '🎯',
   desc: 'Top-down tank deathmatch. Bouncing bullets, mines, crates with power-ups.',
   controls: 'Joystick + 3 buttons',
   min: 1,
