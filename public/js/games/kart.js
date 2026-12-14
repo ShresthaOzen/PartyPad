@@ -1,5 +1,6 @@
 /* Kart Rush - host renderer.
- * Whole track on one screen, straight top-down. The scenery + track are one cached layer per track/size;
+ * 'chase' view (default): split screen with a camera behind every player's kart, drawn by PP.kartChase (kart3d.js).
+ * 'top' view: whole track on one screen, straight top-down. The scenery + track are one cached layer per track/size;
  * per frame: karts (code-drawn, with drivers), skid marks, item boxes, oil, rockets, effects and the HUD.
  */
 (function () {
@@ -22,6 +23,8 @@
       const skids = []; // [x1, y1, x2, y2, age]
       const pops = [];
       const fx = PP.fx();
+      const chase = PP.kartChase(api);
+      let lastW = 800;
       const L = { sc: 1, ox: 0, oy: 0 };
       const X = (x) => L.ox + x * L.sc;
       const Y = (y) => L.oy + y * L.sc;
@@ -110,6 +113,16 @@
         trackPath(g); g.strokeStyle = '#495057'; g.lineWidth = tw; g.stroke();
         if (!low) { trackPath(g); g.strokeStyle = 'rgba(255,255,255,0.04)'; g.lineWidth = tw * 0.6; g.stroke(); }
         trackPath(g); g.setLineDash([18 * L.sc, 22 * L.sc]); g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 2.5 * L.sc; g.stroke(); g.setLineDash([]);
+        // chevrons on the road: which way to drive (drawn once into this cached layer)
+        g.fillStyle = 'rgba(255,255,255,0.5)';
+        for (let i = 6; i < pts.length - 4; i += 9) {
+          const [ax, ay] = pts[i - 1], [bx, by] = pts[i + 1];
+          const an = Math.atan2(by - ay, bx - ax);
+          if (pts.some(([px, py], j) => Math.min(Math.abs(j - i), pts.length - Math.abs(j - i)) > 8 && (px - pts[i][0]) ** 2 + (py - pts[i][1]) ** 2 < (track.width / 2 + 30) ** 2)) continue; // crossing
+          g.save(); g.translate(X(pts[i][0]), Y(pts[i][1])); g.rotate(an); g.scale(L.sc, L.sc);
+          g.beginPath(); g.moveTo(16, 0); g.lineTo(-4, -18); g.lineTo(-14, -18); g.lineTo(6, 0); g.lineTo(-14, 18); g.lineTo(-4, 18); g.closePath(); g.fill();
+          g.restore();
+        }
         // chequered start/finish line across the track at the first point
         const [sx0, sy0] = pts[0], [sx1, sy1] = pts[1];
         const a = Math.atan2(sy1 - sy0, sx1 - sx0);
@@ -245,8 +258,18 @@
       // ---------- frame ----------
       const cs = PP.canvasStage(stage, (g, w, h, dt) => {
         clock += dt;
+        lastW = w;
         if (!st || !track) { draw.text(g, 'Get ready…', w / 2, h / 2, 40, '#a9a3d6'); return; }
         const low = PP.settings.low;
+        if (st.view === 'chase' && chase.ready()) {
+          g.save();
+          fx.apply(g, dt);
+          chase.frame(g, w, h, dt, st, clock, low);
+          fx.draw(g, dt);
+          g.restore();
+          overlays(g, w, h);
+          return;
+        }
         const hudH = Math.max(48, h * 0.07);
         L.sc = Math.min((w - 20) / st.W, (h - hudH - 14) / st.H);
         L.ox = (w - st.W * L.sc) / 2;
@@ -316,8 +339,9 @@
         const tsz = Math.max(11, 15 * L.sc);
         for (const [c, v, meta] of tags) {
           const tx = X(v.x), ty = Y(v.y) - 34 * L.sc;
-          const label = c.fin ? `🏁 ${meta.name}` : `${c.place}. ${meta.name}`;
-          draw.pill(g, label, tx, ty, tsz, C.dark(meta.color, 0.3), '#fff');
+          const wrongWay = c.wrong && !c.cpu && Math.floor(clock * 3) % 2 === 0;
+          const label = c.fin ? `🏁 ${meta.name}` : wrongWay ? `${meta.name}: WRONG WAY` : `${c.place}. ${meta.name}`;
+          draw.pill(g, label, tx, ty, tsz, wrongWay ? '#e03131' : C.dark(meta.color, 0.3), '#fff');
           if (c.item) itemIcon(g, c.item, tx, ty - tsz * 1.5, tsz * 0.75);
         }
         fx.draw(g, dt);
@@ -346,7 +370,7 @@
             g.fillStyle = i < lit ? '#ff3b3b' : '#495057'; g.fill();
           }
           draw.pill(g, `${st.trackName} · ${st.laps} laps`, w / 2, by + r * 3, 20, 'rgba(10,12,30,0.8)', '#fff');
-          draw.text(g, 'Hold GAS just before GO for a rocket start!', w / 2, by + r * 4.6, 15, '#ffe066');
+          draw.text(g, st.auto === false ? 'Hold GAS just before GO for a rocket start!' : 'Tap DRIFT just before GO for a rocket start!', w / 2, by + r * 4.6, 15, '#ffe066');
         } else if (clock - goAt < 0.9) {
           g.globalAlpha = 1 - (clock - goAt) / 0.9;
           draw.bigText(g, 'GO!', w / 2, h * 0.42, big * 0.18, '#69db7c');
@@ -401,20 +425,24 @@
           if (s.track) {
             const key = s.trackId + s.track.pts.length;
             if (key !== trackKey) { track = s.track; trackKey = key; scene.invalidate(); }
+            chase.setTrack(s.track, s.trackId);
           }
+          chase.stateAt(clock);
+          const isChase = s.view === 'chase';
           if (s.phase === 'over' && (!prev || prev.phase !== 'over')) overAt = clock;
           const at = (x, y) => [X(x), Y(y)];
           const car = (id) => s.cars.find((c) => c.id === id);
           const nm = (c) => (c.cpu ? c.name : api.player(c.id).name);
           for (const e of s.ev || []) {
+            if (isChase) chase.event(e, s);
             if (e.e === 'tick') sfx.tick();
             else if (e.e === 'go') { sfx.go(); goAt = clock; }
-            else if (e.e === 'box') { sfx.eat(); const [x, y] = at(e.x, e.y); fx.burst(x, y, '#ffe066', 10, 120); }
+            else if (e.e === 'box') { sfx.eat(); if (isChase) continue; const [x, y] = at(e.x, e.y); fx.burst(x, y, '#ffe066', 10, 120); }
             else if (e.e === 'item') sfx.lock();
-            else if (e.e === 'nitro' || e.e === 'turbo') { sfx.dash(); const c = car(e.id); if (c && e.big) { const [x, y] = at(c.x, c.y); pops.push({ str: 'TURBO!', x, y: y - 40, c: '#da77f2', size: 18, t0: clock }); } }
+            else if (e.e === 'nitro' || e.e === 'turbo') { sfx.dash(); const c = car(e.id); if (c && e.big && !isChase) { const [x, y] = at(c.x, c.y); pops.push({ str: 'TURBO!', x, y: y - 40, c: '#da77f2', size: 18, t0: clock }); } }
             else if (e.e === 'rocket') sfx.beep(300, 0.25, 'sawtooth', 0.06);
-            else if (e.e === 'boom') { sfx.hit(); fx.shake(0.15, 5); const [x, y] = at(e.x, e.y); fx.burst(x, y, '#ff922b', 20, 200); fx.ring(x, y, 4, 40 * L.sc, '#ffd43b', 0.3); }
-            else if (e.e === 'spin') { sfx.out(); const c = car(e.id); if (c) { const [x, y] = at(c.x, c.y); pops.push({ str: 'SPIN!', x, y: y - 40, c: '#ff8787', size: 18, t0: clock }); } }
+            else if (e.e === 'boom') { sfx.hit(); fx.shake(0.15, 5); if (isChase) continue; const [x, y] = at(e.x, e.y); fx.burst(x, y, '#ff922b', 20, 200); fx.ring(x, y, 4, 40 * L.sc, '#ffd43b', 0.3); }
+            else if (e.e === 'spin') { sfx.out(); const c = car(e.id); if (c && !isChase) { const [x, y] = at(c.x, c.y); pops.push({ str: 'SPIN!', x, y: y - 40, c: '#ff8787', size: 18, t0: clock }); } }
             else if (e.e === 'block') { sfx.reveal(); }
             else if (e.e === 'bump') sfx.bump(e.s);
             else if (e.e === 'final') { if (clock - finalAt > 5) { finalAt = clock; sfx.question(); } }
@@ -422,7 +450,8 @@
             else if (e.e === 'finish') {
               const c = car(e.id);
               sfx.finish();
-              if (c) {
+              if (c && isChase) { if (e.place === 1) { fx.confetti(lastW / 2, 120, [c.cpu ? c.color : api.player(c.id).color, '#fff', '#ffe066'], 50); sfx.win(); } }
+              else if (c) {
                 const [x, y] = at(c.x, c.y);
                 pops.push({ str: `${nm(c)} ${ord(e.place)}!`, x, y: y - 50, c: e.place === 1 ? '#ffe066' : '#fff', size: 22, t0: clock });
                 if (e.place === 1) { fx.confetti(x, y, [c.cpu ? c.color : api.player(c.id).color, '#fff', '#ffe066'], 50); sfx.win(); }

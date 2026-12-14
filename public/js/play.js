@@ -23,7 +23,8 @@
   const BTN_COLORS = [null, '#f59e0b', '#22d3ee']; // first button uses the player's colour
   const isTouch = matchMedia('(pointer: coarse)').matches;
 
-  const socket = io();
+  // WebSocket first (no slow long-polling start on phones), long-polling only as a fallback
+  const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true });
   let session = null; // { code, token, name }
   let current = null; // last ui payload
   const send = (data) => socket.emit('player:input', data);
@@ -86,6 +87,7 @@
   // ---------- connection ----------
   socket.on('connect', () => {
     $('conn').hidden = true;
+    lastSent = ''; // re-send the stick after a reconnect
     const s = session || loadSession();
     if (s && (!urlCode || urlCode === s.code)) {
       session = s;
@@ -115,7 +117,11 @@
   async function requestWake() {
     try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (e) { /* ignore */ }
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && session) requestWake(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && session) requestWake();
+    // screen locked / app switched while holding the stick or a button: let go, so nothing stays stuck
+    if (document.visibilityState === 'hidden') { stickEnd(); releaseAllBtns(); }
+  });
 
   // ---------- ui router ----------
   socket.on('ui', (ui) => {
@@ -356,7 +362,7 @@
   let maxR = 60;
   let padSig = '';
   let sPtr = null, ox = 0, oy = 0, zoneL = 0, zoneT = 0, stickTimer = null;
-  let touchVec = [0, 0], keyVec = [0, 0], lastSent = '0,0';
+  let touchVec = [0, 0], keyVec = [0, 0], lastSent = '0,0', lastSentAt = 0;
   const btnEls = new Map(); // id -> element
   const holders = new Map(); // id -> Set of what holds it down ('p<pointerId>' finger or 'k<key>')
   const btnPtrs = new Map(); // pointerId -> id of the button that finger is on
@@ -407,7 +413,15 @@
   function flushStick() {
     const v = padVec();
     const s = v[0] + ',' + v[1];
-    if (s !== lastSent) { lastSent = s; send({ j: v }); }
+    const now = performance.now();
+    const idle = v[0] === 0 && v[1] === 0;
+    // changed, or held for a while (keep-alive in case a volatile packet was dropped)
+    if (s === lastSent && (idle || now - lastSentAt < 200)) return;
+    lastSent = s;
+    lastSentAt = now;
+    // letting go must always arrive; moving updates are volatile: dropped rather than delivered late
+    if (idle || !socket.connected) socket.emit('player:input', { j: v });
+    else socket.volatile.emit('player:input', { j: v });
   }
   function placeBase() {
     base.style.left = ox - zoneL + 'px';
@@ -568,8 +582,11 @@
       return;
     }
     padSig = sig;
-    stickEnd();
-    releaseAllBtns();
+    // a new layout must not kill a thumb that is still on the stick, or buttons that are still there
+    if (!ui.stick) stickEnd();
+    const keep = new Set(buttons.map((b) => b.id));
+    for (const id of [...holders.keys()]) if (!keep.has(id)) { holders.get(id).clear(); holders.delete(id); send({ b: id, p: 0 }); }
+    for (const [ptr, id] of [...btnPtrs]) if (!keep.has(id)) btnPtrs.delete(ptr);
     stickZone.hidden = !ui.stick;
     btnBox.textContent = '';
     btnBox.dataset.n = String(buttons.length);
@@ -581,13 +598,26 @@
       const ico = iconSvg(b.icon || ICON_FOR[String(b.label).toLowerCase()] || ICON_FOR[String(b.id).toLowerCase()]);
       if (ico) { el.appendChild(ico); el.classList.add('has-ico'); }
       el.appendChild(mk('span', 'lbl', b.label));
+      if (holders.has(b.id)) el.classList.add('down');
       btnEls.set(b.id, el);
       btnBox.appendChild(el);
     });
-    if (ui.landscape && screen.orientation && screen.orientation.lock && document.fullscreenElement) {
+    wantLandscape = !!ui.landscape;
+    lockLandscape();
+  }
+
+  // Fullscreen + landscape: asked for on join; if the phone left fullscreen (back gesture, notification)
+  // the next touch on the pad asks again (browsers only allow it from a touch).
+  let wantLandscape = false;
+  function lockLandscape() {
+    if (wantLandscape && screen.orientation && screen.orientation.lock && document.fullscreenElement) {
       screen.orientation.lock('landscape').catch(() => {});
     }
   }
+  $('s-pad').addEventListener('pointerdown', () => {
+    if (!isTouch || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+    document.documentElement.requestFullscreen().then(lockLandscape).catch(() => {});
+  }, true);
 
   function leavePad() {
     stickEnd();

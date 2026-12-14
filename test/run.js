@@ -244,6 +244,7 @@ function unitTests() {
   // football
   {
     const F = byId.football;
+    const HW = F._const.HW;
     const TEAMS = { count: 2, names: ['Red', 'Blue'], colors: ['#ff5d73', '#4dabf7'] };
     const teamCtx = (opts) => (n) => ({
       players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, color: '#fff', avatar: '🙂', team: i % 2, char: null })),
@@ -255,7 +256,7 @@ function unitTests() {
       if (game.phase !== 'play') return;
       const b = game.ball;
       for (const p of game.ps) {
-        const gx = p.team === 0 ? 500 : -500;
+        const gx = p.team === 0 ? HW : -HW;
         const d = Math.hypot(b.x - p.x, b.y - p.y);
         if (d < 40 && p.attacking) {
           const ax = gx - b.x, ay = -b.y, m = Math.hypot(ax, ay);
@@ -306,11 +307,11 @@ function unitTests() {
         const gm = F.create(c);
         gm.start(); gm.phase = 'play';
         const p = gm.byId.get('p0');
-        gm.byId.get('p1').x = -400;
+        gm.byId.get('p1').x = -HW + 100;
         const dist = 150 + Math.random() * 230, ang = (Math.random() - 0.5) * 1.2;
-        p.x = 500 - Math.cos(ang) * dist; p.y = Math.sin(ang) * dist * 0.8; gm.ball.x = p.x + 20; gm.ball.y = p.y;
+        p.x = HW - Math.cos(ang) * dist; p.y = Math.sin(ang) * dist * 0.8; gm.ball.x = p.x + 20; gm.ball.y = p.y;
         for (let i = 0; i < 20; i++) gm.tick(1 / 30);
-        const ax = 500 - gm.ball.x, ay = (Math.random() - 0.5) * 150 - gm.ball.y, m = Math.hypot(ax, ay);
+        const ax = HW - gm.ball.x, ay = (Math.random() - 0.5) * 150 - gm.ball.y, m = Math.hypot(ax, ay);
         gm.input('p0', { j: [(ax / m) * 0.3, (ay / m) * 0.3] });
         gm.input('p0', { b: 'b', p: 1 });
         for (let i = 0; i < 3 + Math.floor(Math.random() * 24); i++) gm.tick(1 / 30);
@@ -327,7 +328,7 @@ function unitTests() {
         const b = game.ball;
         for (const h of game.hum.values()) {
           const p = h.body;
-          const gx = h.team === 0 ? 500 : -500;
+          const gx = h.team === 0 ? HW : -HW;
           const d = Math.hypot(b.x - p.x, b.y - p.y);
           if (d < 40 && h.attacking) {
             const ax = gx - b.x, ay = -b.y, m = Math.hypot(ax, ay);
@@ -351,6 +352,18 @@ function unitTests() {
       let aiGoals = 0;
       simulate(F, 2, (game) => { aiGoals = game.score[0] + game.score[1]; }, 900, (n) => Object.assign(teamCtx({ mode: 'full', time: 120 })(n), { isConnected: () => false }));
       assert(aiGoals > 0, 'computer-only match should produce goals');
+      // 7-a-side: 6 outfield per team, humans up front, the match finishes and the computer scores
+      {
+        const c7 = fakeCtx(4, teamCtx({ mode: 'seven' })(4));
+        const g7 = F.create(c7);
+        g7.start();
+        assert.strictEqual(g7.ps.length, 12, '6 outfield per team in 7-a-side');
+        assert(g7.ps.filter((p) => p.ctrl).every((p) => p.slot >= 3), 'humans take the attacking slots');
+        assert(g7.state().size === 7, '7-a-side in the state');
+        let goals7 = 0;
+        simulate(F, 2, (game) => { goals7 = game.score[0] + game.score[1]; }, 900, (n) => Object.assign(teamCtx({ mode: 'seven', time: 120 })(n), { isConnected: () => false }));
+        assert(goals7 > 0, '7-a-side computer match should produce goals');
+      }
 
       const c = fakeCtx(2, teamCtx({ mode: 'full' })(2));
       const g = F.create(c);
@@ -367,7 +380,38 @@ function unitTests() {
       g.input('p0', { b: 'a', p: 1 }); // kick-off taker passes
       const recv = g.byId.get('p0');
       assert(recv !== passer && recv.ctrl === 'p0' && !passer.ctrl && recv.team === 0, 'control follows the pass');
-      ok(`football Full team: 5-a-side matches finish, computer-only match scores (${aiGoals} goals), SWITCH and pass hand-over`);
+      ok(`football Full team: 5- and 7-a-side matches finish, computer-only match scores (${aiGoals} goals), SWITCH and pass hand-over`);
+
+      // spacing: humans run at the ball; their computer teammates must not pile in too (no crowd round the ball)
+      {
+        let extra = 0, frames = 0;
+        const cs = fakeCtx(2, teamCtx({ mode: 'full', time: 60 })(2));
+        const gs = F.create(cs);
+        gs.start();
+        for (let t = 0; t < 60 && !gs.done; t += 1 / 30) {
+          for (const pid of ['p0', 'p1']) {
+            const p = gs.byId.get(pid), b = gs.ball, dx = b.x - p.x, dy = b.y - p.y, m = Math.hypot(dx, dy) || 1;
+            gs.input(pid, { j: [dx / m, dy / m] });
+          }
+          gs.tick(1 / 30);
+          if (gs.phase !== 'play') continue;
+          frames++;
+          for (const team of [0, 1]) extra += Math.max(0, gs.ps.filter((p) => p.team === team && Math.hypot(p.x - gs.ball.x, p.y - gs.ball.y) < 140).length - 1);
+        }
+        assert(frames > 300 && extra / frames < 0.4, `teammates crowd the ball (${(extra / frames).toFixed(2)} extra per frame)`);
+        // a human right next to a loose ball = no computer teammate chasing it as well
+        gs.phase = 'play';
+        const hb = gs.byId.get('p0');
+        Object.assign(gs.ball, { x: 0, y: 0, vx: 0, vy: 0, owner: null, held: -1 });
+        hb.x = -40; hb.y = 0;
+        for (const q of gs.ps) if (q !== hb && q.team === 0) { q.x = -200; q.y = 150; }
+        gs.pickChasers();
+        assert.strictEqual(gs.chaser[0], null, 'no computer chaser next to the human');
+        hb.x = -700; hb.y = 400;
+        gs.pickChasers();
+        assert(gs.chaser[0] && !gs.chaser[0].ctrl, 'a much nearer computer teammate does chase');
+        ok(`football spacing: ${(extra / frames).toFixed(2)} extra teammates near the ball, computer leaves the press to a nearby human`);
+      }
     }
 
     // ---------------- Kart Rush
@@ -394,13 +438,20 @@ function unitTests() {
       const c = fakeCtx(2, { options: { track: 'ring', laps: 3, cpu: 0, items: 'on' } });
       const g = K.create(c);
       g.start();
-      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.label), ['GAS', 'DRIFT', 'ITEM']);
+      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.label), ['DRIFT', 'ITEM', 'BRAKE'], 'automatic gas by default');
+      const hold = K.create(fakeCtx(1, { options: { track: 'ring', laps: 3, cpu: 0, items: 'on', gas: 'hold' } }));
+      hold.start();
+      assert.deepStrictEqual(hold.ctx.uis.p0.buttons.map((b) => b.label), ['GAS', 'DRIFT', 'ITEM'], 'hold-to-gas option');
       while (g.phase === 'countdown') g.tick(1 / 30);
       const car = g.byId.get('p0');
       const d0 = car.dist;
       g.input('p0', { b: 'gas', p: 1 });
       for (let i = 0; i < 60; i++) { g.drive(g.byId.get('p1'), 1 / 30); g.tick(1 / 30); }
-      assert(car.dist > d0 + 150, 'gas drives along the track');
+      assert(car.dist > d0 + 150, 'the kart drives itself along the track');
+      g.input('p0', { b: 'brake', p: 1 });
+      for (let i = 0; i < 45; i++) { g.drive(g.byId.get('p1'), 1 / 30); g.tick(1 / 30); }
+      assert(car.vx * Math.cos(car.a) + car.vy * Math.sin(car.a) < 30, 'BRAKE stops the kart (then reverses)');
+      g.input('p0', { b: 'brake', p: 0 });
       car.item = 'rocket';
       g.input('p0', { b: 'item', p: 1 });
       assert(!car.item && g.rockets.length === 1, 'item used');
@@ -409,7 +460,63 @@ function unitTests() {
       car.x = far.x; car.y = far.y; // teleport = shortcut
       g.tick(1 / 30); g.tick(1 / 30);
       assert(car.dist - before < 60, 'shortcuts do not count as progress');
-      ok('kart: tracks are clean, CPU races finish on all 3 tracks, gas/items work, shortcuts earn nothing');
+      // chase view (default): stick right turns the kart clockwise, stick down brakes
+      {
+        const cc = fakeCtx(1, { options: { track: 'ring', laps: 3, cpu: 0 } });
+        const kg = K.create(cc);
+        kg.start();
+        assert(kg.state().view === 'chase' && /steers/.test(cc.uis.p0.hint), 'chase view is the default');
+        while (kg.phase === 'countdown') kg.tick(1 / 30);
+        const kc = kg.byId.get('p0');
+        for (let i = 0; i < 30; i++) kg.tick(1 / 30);
+        const a0 = kc.a;
+        kg.input('p0', { j: [1, 0] });
+        for (let i = 0; i < 10; i++) kg.tick(1 / 30);
+        assert(kc.a - a0 > 0.4, 'stick right steers right in chase view');
+        kg.input('p0', { j: [0, 1] });
+        for (let i = 0; i < 45; i++) kg.tick(1 / 30);
+        assert(kc.vx * Math.cos(kc.a) + kc.vy * Math.sin(kc.a) < 30, 'stick down brakes');
+        // fine steering: a small stick push turns far less than full lock; hands off = assist lines the kart up
+        const turnWith = (x, opts) => {
+          const k2 = K.create(fakeCtx(1, { options: Object.assign({ track: 'ring', cpu: 0 }, opts) }));
+          k2.start();
+          while (k2.phase === 'countdown') k2.tick(1 / 30);
+          const c2 = k2.byId.get('p0');
+          for (let i = 0; i < 30; i++) k2.tick(1 / 30);
+          const a1 = c2.a;
+          k2.input('p0', { j: [x, 0] });
+          for (let i = 0; i < 15; i++) k2.tick(1 / 30);
+          return { turned: c2.a - a1, k2, c2 };
+        };
+        const small = turnWith(0.35, { assist: 'off' }).turned, full = turnWith(1, { assist: 'off' }).turned;
+        assert(small > 0.02 && small < full * 0.3, `small stick = fine steering (${small.toFixed(2)} vs ${full.toFixed(2)})`);
+        assert(full < 2, `full lock is not twitchy (${full.toFixed(2)} rad in 0.5 s)`);
+        for (const assistOpt of ['on', 'off']) {
+          const { k2, c2 } = turnWith(0, { assist: assistOpt });
+          const S = k2.T.S;
+          c2.a += 0.4; // knocked off line, then let go of the stick
+          for (let i = 0; i < 30; i++) k2.tick(1 / 30);
+          const off = Math.abs(Math.atan2(Math.sin(Math.atan2(S[c2.idx].ty, S[c2.idx].tx) - c2.a), Math.cos(Math.atan2(S[c2.idx].ty, S[c2.idx].tx) - c2.a)));
+          if (assistOpt === 'on') assert(off < 0.25, `assist lines the kart up with the road (${off.toFixed(2)})`);
+          else assert(off > 0.2, `assist off leaves the heading alone (${off.toFixed(2)})`);
+        }
+        // wrong way: turn the kart round -> flagged in the state, phone hint + buzz
+        {
+          const ww = fakeCtx(1, { options: { track: 'ring', cpu: 0 } });
+          const kw = K.create(ww);
+          kw.start();
+          while (kw.phase === 'countdown') kw.tick(1 / 30);
+          const cw = kw.byId.get('p0');
+          for (let i = 0; i < 20; i++) kw.tick(1 / 30);
+          cw.a += Math.PI; cw.vx = -cw.vx; cw.vy = -cw.vy;
+          for (let i = 0; i < 45; i++) kw.tick(1 / 30);
+          assert(kw.state().cars[0].wrong === 1 && /WRONG WAY/.test(ww.uis.p0.hint), 'wrong way flagged on screen and phone');
+          assert(ww.buzzes.some(([id, p]) => id === 'p0' && Array.isArray(p)), 'wrong way buzzes the phone');
+        }
+        const top = K.create(fakeCtx(1, { options: { track: 'ring', view: 'top' } }));
+        assert(top.state().view === 'top' && !top.chase, 'whole-track view option');
+      }
+      ok('kart: tracks are clean, CPU races finish on all 3 tracks, chase steering (fine control, assist, wrong way), auto gas/brake/hold gas/items work, shortcuts earn nothing');
     }
 
     // ---------------- Brawl
@@ -417,7 +524,7 @@ function unitTests() {
       const B = byId.fighter;
       const fctx = (n, chars, opts) => ({
         players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, color: '#fff', avatar: '🙂', team: i % 2, char: chars[i % chars.length] })),
-        options: Object.assign({ mode: 'ffa', wins: 2, cpu: 'normal' }, opts),
+        options: Object.assign({ mode: 'ffa', wins: 2, cpulvl: 'normal' }, opts),
         teams: opts && opts.mode === 'teams' ? { count: 2, names: ['Red', 'Blue'], colors: ['#f00', '#00f'] } : null,
         isConnected: () => false, // everybody is computer-controlled in the simulation
       });
@@ -435,7 +542,7 @@ function unitTests() {
       while (g.phase !== 'fight') g.tick(1 / 30);
       const [a, b] = g.fs;
       a.x = -40; b.x = 40;
-      assert.deepStrictEqual(c.uis.p0.buttons.map((x) => x.label), ['PUNCH', 'KICK', 'DODGE']);
+      assert.deepStrictEqual(c.uis.p0.buttons.map((x) => x.label), ['PUNCH', 'KICK', 'JUMP']);
       const press = (id, btn, frames) => { g.input(id, { b: btn, p: 1 }); for (let i = 0; i < frames; i++) g.tick(1 / 30); };
       press('p0', 'p', 5); press('p0', 'p', 5); press('p0', 'p', 20);
       assert(b.hp < b.ch.hp - 12 && a.dealt > 12, `jab chain hits (hp ${b.hp})`);
@@ -446,10 +553,120 @@ function unitTests() {
       for (let i = 0; i < 3; i++) g.tick(1 / 30);
       press('p0', 'k', 20);
       assert(hp - b.hp <= 1, 'blocked kick does chip damage only');
+      g.input('p1', { j: [0, 0] });
+      const settle = () => { for (let i = 0; i < 60; i++) g.tick(1 / 30); a.x = -300; b.x = 300; };
+      // walking forward + PUNCH is a plain jab (specials are stick UP + button)
+      settle();
+      g.input('p0', { j: [1, -0.2] });
+      press('p0', 'p', 1);
+      assert.strictEqual(a.mv, 'jab', 'forward + punch = jab, not a special');
+      settle();
+      g.input('p0', { j: [0.1, -1] });
+      press('p0', 'p', 1);
+      assert.strictEqual(a.mv, 'sp1', 'up + punch = special');
+      settle();
+      g.input('p0', { j: [0, 0] });
+      press('p0', 'j', 2);
+      assert(a.st === 'jump' && a.y > 0, 'JUMP button jumps');
+      settle();
+      g.input('p0', { j: [0, 1] });
+      press('p0', 'j', 1);
+      assert.strictEqual(a.st, 'dodge', 'down + JUMP = dodge roll');
+      settle();
+      g.input('p0', { j: [0, 0] });
       a.meter = 100;
       g.padUi(a);
-      assert.strictEqual(c.uis.p0.buttons[2].label, 'SUPER');
-      ok('brawl: duel/3-way/2v2/solo matches finish, chains connect, blocking works, super unlocks');
+      assert(/PUNCH \+ KICK/.test(c.uis.p0.hint), 'hint tells how to super');
+      g.input('p0', { b: 'p', p: 1 }); g.tick(1 / 30); g.input('p0', { b: 'k', p: 1 }); g.tick(1 / 30);
+      assert(a.mv === 'super' && a.meter === 0, 'PUNCH + KICK together = SUPER');
+      const duo = B.create(fakeCtx(2, fctx(2, ['blaze', 'kiko'], { bots: 2 })));
+      assert.strictEqual(duo.fs.filter((x) => x.cpu).length, 2, 'computer fighters option adds bots');
+      ok('brawl: duel/3-way/2v2/solo matches finish, chains connect, blocking works, jump/dodge/specials/super controls, bots option');
+    }
+
+    // ---------------- Tower Up
+    {
+      const TW = byId.tower;
+      const { FH, W0 } = TW._test;
+      // humans drop when the floor is roughly over the tower; computer builders fill to 4
+      const human = (game) => {
+        for (const t of game.ts) {
+          if (t.cpu) continue;
+          const c = t.cur;
+          if (c && c.st === 'slide' && Math.abs(c.x - game.top(t).x) < 10) game.input(t.id, { b: 'drop', p: 1 });
+          if (t.pw) game.input(t.id, { b: 'power', p: 1 });
+        }
+      };
+      for (const lvl of ['easy', 'normal', 'hard']) {
+        const { res } = simulate(TW, 2, human, 400, { options: { goal: 15, cpu: 4, cpulvl: lvl, time: 180 } });
+        assert(/^(Reached 15 floors|\d+ floors?)/.test(res[0].detail), res[0].detail);
+      }
+      // mechanics: perfect drop, overhang sliced off, miss costs a heart, power hits the tallest rival
+      const c = fakeCtx(2, { options: { goal: 25, hearts: 3, wind: 'off', cpu: 0 } });
+      const g = TW.create(c);
+      g.start();
+      assert.deepStrictEqual(c.uis.p0.buttons.map((b) => b.id), ['drop', 'power']);
+      while (g.phase !== 'play') g.tick(1 / 30);
+      const a = g.byId.get('p0'), b = g.byId.get('p1');
+      const land = (t, x) => { t.cur.x = x; t.cur.st = 'slide'; g.input(t.id, { b: 'drop', p: 1 }); for (let i = 0; i < 40 && t.cur && t.cur.st === 'fall'; i++) g.tick(1 / 30); for (let i = 0; i < 15 && !t.cur; i++) g.tick(1 / 30); };
+      land(a, 0);
+      assert(a.floors.length === 1 && a.perfects === 1 && Math.abs(a.floors[0].w - W0) < 0.01, 'perfect drop keeps the full width');
+      land(a, 40);
+      assert(a.floors.length === 2 && Math.abs(a.floors[1].w - (W0 - 40)) < 1, `overhang sliced off (${a.floors[1].w})`);
+      land(a, 400);
+      assert(a.hearts === 2 && a.floors.length === 2, 'a full miss costs a heart');
+      a.pw = 'shrink'; a.power = 3;
+      land(b, 0);
+      g.input('p0', { b: 'power', p: 1 });
+      assert(b.deb.shrink === 2 && !a.pw, 'POWER hits the tallest rival');
+      land(b, b.cur ? b.cur.x : 0);
+      assert(g.state().towers[1].n >= 1 && FH > 0);
+      ok('tower: matches finish on every computer level, perfect/slice/miss/power work');
+    }
+
+    // ---------------- computer players: every game with bots has a level option; sumo bots play
+    {
+      for (const id of ['sumo', 'kart', 'fighter', 'tanks', 'bombs', 'paint', 'potato', 'tower']) {
+        assert(byId[id].options.some((o) => o.id === 'cpulvl' && o.choices.length === 3), `${id} has a computer level option`);
+      }
+      const S = byId.sumo;
+      for (const lvl of ['easy', 'hard']) {
+        const { res } = simulate(S, 1, () => {}, 900, { options: { wins: 2, cpu: 4, cpulvl: lvl } });
+        assert(/round win/.test(res[0].detail), res[0].detail);
+      }
+      const c = fakeCtx(1, { options: { wins: 2, cpu: 0 } });
+      const g = S.create(c);
+      assert(g.ps.filter((p) => p.cpu).length === 1, 'a lone sumo player gets a computer opponent');
+      ok('computer players: level option everywhere, sumo bots fill and finish rounds');
+    }
+
+    // ---------------- football ball control: the ball stays with the carrier, STEAL takes it
+    {
+      const F = byId.football;
+      const c = fakeCtx(2, { players: [{ id: 'p0', team: 0 }, { id: 'p1', team: 1 }], teams: { count: 2, names: ['Red', 'Blue'], colors: ['#f00', '#00f'] }, options: { time: 120, keeper: 'normal' } });
+      const g = F.create(c);
+      g.start();
+      g.phase = 'play';
+      const p0 = g.byId.get('p0'), p1 = g.byId.get('p1');
+      p1.x = -600; p1.y = 300;
+      g.input('p0', { j: [0, 1] }); // run sideways with the ball
+      for (let i = 0; i < 45; i++) g.tick(1 / 30);
+      assert.strictEqual(g.ball.owner, p0, 'kick-off taker controls the ball');
+      assert(Math.hypot(g.ball.x - p0.x, g.ball.y - p0.y) < 40 && p0.y > 150, 'the ball stays at the feet while running');
+      g.input('p0', { j: [0, 0] });
+      for (let i = 0; i < 12; i++) g.tick(1 / 30);
+      assert(Math.hypot(p0.vx, p0.vy) < 40, 'letting go of the stick stops quickly (no sliding)');
+      p1.x = g.ball.x + 22; p1.y = g.ball.y;
+      p1.fx = -1; p1.fy = 0;
+      g.input('p1', { b: 'a', p: 1 });
+      assert.strictEqual(g.ball.owner, p1, 'STEAL takes the ball off the carrier');
+      g.input('p1', { b: 'a', p: 0 });
+      p0.x = 300; p0.y = 0; p1.x = 0; p1.y = 0; g.ball.x = 20; g.ball.y = 0;
+      // p1 passes into space / to nobody: the ball rolls and stops on its own (friction)
+      g.ball.owner = null; g.ball.vx = 600; g.ball.vy = 0; p1.noGrab = 1; p0.x = -600;
+      for (let i = 0; i < 120; i++) g.tick(1 / 30);
+      assert(Math.hypot(g.ball.vx, g.ball.vy) < 5, 'a rolling ball stops');
+      ok('football ball control: dribble keeps the ball, quick stop, steal, rolling friction');
     }
 
     // ---------------- Tank Battle

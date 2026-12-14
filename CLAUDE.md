@@ -64,6 +64,27 @@ Ozen gave full permission to build everything overnight ("tons of good quality g
 - **Air Hockey** (`hockey`): 1v1/2v2 (players alternate sides, CPU fills), SMASH lunge, first to N or time + golden goal.
 - Snake / Quiz / Tap Rush (older, not restyled yet).
 Every action game has a "computer players" option so 1–2 people still get a full match.
+**Dec 13 2026 controls pass** (after Ozen: controls buggy, cooldowns too long, football slippery, kart bad):
+- Shared bot settings in `server/games/util.js` (`fillOption`, `levelOption` = 'cpulvl', `botLevel`); every action game has
+  None/Fill to N + Easy/Normal/Hard (football: 'Computer level' = keeper option, fighter: 'Computer fighters' count). Sumo got bots.
+- Cooldowns roughly halved (sumo dash, football tackle/steal, tanks fire/dash/mine, paint, potato, hockey smash, brawl specials/dodge).
+- Football: pitch 1520x940 + following camera, minimap, off-screen arrows; ball control (stays at the carrier's feet),
+  velocity-steering movement (no sliding), ball friction, weighted passes that bend onto the receiver.
+- Kart: automatic gas + BRAKE (option 'Gas: Hold button' for the old way), quicker steering, milder grass, soft barriers.
+- Brawl: PUNCH/KICK/JUMP; up+button = specials (forward+button was firing specials while walking), down+JUMP dodge, P+K super.
+- Controller: websocket-first transport, volatile stick + keep-alive, layout changes no longer kill a held stick,
+  everything released when the phone screen locks, fullscreen/landscape re-requested on the next touch.
+- New **Tower Up** (`tower`): stacking game with slicing overhangs, perfect drops, wind gusts, WIND/SPEED/SHRINK powers.
+- **Reference pass** (Ozen's `references/` screenshots + videos): Kart 'View: Chase cam' (default) = split screen, one fake-3D
+  camera per human (`public/js/games/kart3d.js`: pinhole projection of the flat track, near-plane clipped polygons, cached
+  billboards/panoramas, shaded boxes for karts/buildings), stick left/right steers, stick down brakes; 'Whole track' = old view.
+  Football: close TV camera (VIEW_W 820), circular mowing stripes, cyan ring + arrow on human players, compact top-left
+  scoreboard, new 'Full teams (7-a-side)' mode (3-2-1 formation, SLOTS7).
+- **Feedback pass 2** (Ozen: football players crowd the ball, kart too sensitive + no sense of direction):
+  Football AI leaves the press to a nearby human (no 2nd presser), wider/less ball-pulled formation, 130-170 personal
+  space round the ball, teammate spacing. Kart chase steering: dead zone + response curve + smoothed wheel, slightly
+  less lock at top speed, 'Steering assist' option (hands off = lines up with the road); road arrows, chevron boards
+  on bends, next-bend sign at the top of each view, U-turn arrow + phone buzz/hint when going the wrong way.
 Dev helper: `node tools/bots.js CODE gameId [players] [opts-json] [secs]` fakes phones to watch a game on the big screen.
 Next: Ozen's feedback from the play-test; restyle Snake/Quiz/Tap; ideas not built yet: Slime Volley,
 Lava Rising, Dodgeball, Zombie Survival (co-op), Mini Golf, Draw & Guess, Imposter, Bluff Trivia, Most Likely To

@@ -46,6 +46,8 @@
 
       const toScreen = (x, y) => [L.cx + x * L.sc, L.cy + y * L.sc * TILT];
       const buildOf = (p) => BUILD[p.ch] || 'brawler';
+      // room players come from the api; computer wrestlers carry their own name and colour in the state
+      const metaOf = (id) => { const b = st && st.players.find((q) => q.id === id && q.cpu); return b ? { name: b.name, color: b.color, avatar: '🤖' } : api.player(id); };
       const skinOf = (id) => PP.SKINS[hash(id) % PP.SKINS.length];
       const isWinner = (p) => st && st.phase === 'roundover' && (teams ? p.team === st.winner : p.id === st.winner);
 
@@ -135,7 +137,7 @@
       }
 
       function drawWrestler(g, p, v, x, y, extra) {
-        const meta = api.player(p.id);
+        const meta = metaOf(p.id);
         const pose = extra && extra.dazed ? 'dazed' : extra && extra.spin ? 'hit' : poseOf(p, v);
         const hop = pose === 'win' ? Math.abs(Math.sin(clock * 7)) * L.u * 0.5 : 0;
         PP.wrestler.draw(g, x, y - hop, L.u, {
@@ -300,7 +302,7 @@
         // name tags
         const tagSize = Math.max(12, L.u * 0.48);
         for (const [p, x, y] of tags) {
-          const meta = api.player(p.id);
+          const meta = metaOf(p.id);
           draw.pill(g, meta.name, x, y, tagSize, teams && p.team !== null ? teams.colors[p.team] : C.dark(meta.color, 0.2), '#fff');
         }
 
@@ -350,7 +352,7 @@
           label = `${teams.names[st.winner]} team wins the round!`;
           col = teams.colors[st.winner];
         } else {
-          const wm = st.winner ? api.player(st.winner) : null;
+          const wm = st.winner ? metaOf(st.winner) : null;
           label = wm ? `${wm.name} wins the round!` : 'Draw!';
           col = wm ? wm.color : '#8a84b8';
           who = st.winner ? st.players.find((p) => p.id === st.winner) : null;
@@ -368,7 +370,7 @@
         draw.bigText(g, label, x0 + w / 2 + shift, y + bh / 2, size, '#fff', 'rgba(0,0,0,0.35)');
         if (who) {
           PP.wrestler.draw(g, x0 + w / 2 + shift - tw / 2 - size * 1.1, y + bh - 8 - Math.abs(Math.sin(clock * 7)) * size * 0.2, size * 0.55, {
-            belt: api.player(who.id).color, skin: skinOf(who.id), build: buildOf(who), pose: 'win', face: [0, 1], t: clock,
+            belt: metaOf(who.id).color, skin: skinOf(who.id), build: buildOf(who), pose: 'win', face: [0, 1], t: clock,
           });
         }
       }
@@ -389,7 +391,7 @@
           const ch = hudH * 0.66;
           const x0 = w / 2 - (cw * n + gap * (n - 1)) / 2;
           st.players.forEach((p, i) => {
-            const meta = api.player(p.id);
+            const meta = metaOf(p.id);
             const x = x0 + i * (cw + gap);
             const y = hudH * 0.1;
             const out = !p.alive && st.phase !== 'countdown';
@@ -444,7 +446,7 @@
             else if (e.e === 'dash') {
               sfx.dash();
               const p = s.players.find((q) => q.id === e.id);
-              if (p) { const [x, y] = toScreen(viewOf(p).x, viewOf(p).y); fx.ring(x, y, L.u * 0.6, L.u * 2, C.alpha(api.player(p.id).color, 0.9), 0.3); }
+              if (p) { const [x, y] = toScreen(viewOf(p).x, viewOf(p).y); fx.ring(x, y, L.u * 0.6, L.u * 2, C.alpha(metaOf(p.id).color, 0.9), 0.3); }
             } else if (e.e === 'bump') {
               sfx.bump(e.s);
               fx.shake(0.12, Math.min(14, e.s / 60));
@@ -465,14 +467,14 @@
               cheer = 1;
               const p = s.players.find((q) => q.id === e.id);
               if (p) {
-                const meta = api.player(p.id);
+                const meta = metaOf(p.id);
                 const [x, y] = toScreen(viewOf(p).x, viewOf(p).y);
                 pops.push({ str: 'OUT!', x, y: y - L.u * 4, c: meta.color, t0: clock });
               }
             } else if (e.e === 'win') {
               sfx.reveal();
               cheer = 1;
-              const col = teams ? teams.colors[s.winner] : s.winner ? api.player(s.winner).color : '#ffffff';
+              const col = teams ? teams.colors[s.winner] : s.winner ? metaOf(s.winner).color : '#ffffff';
               const colors = [col, '#ffffff', '#ffe066', '#5eead4'];
               fx.confetti(L.cx - L.Pp * 0.6, L.cy - L.Th * 0.4, colors, 30);
               fx.confetti(L.cx + L.Pp * 0.6, L.cy - L.Th * 0.4, colors, 30);

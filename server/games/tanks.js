@@ -10,14 +10,14 @@
  * World: a 24 x 13 grid of 60-unit tiles (1440 x 780). '#' wall, 'c' crate, 'S' spawn, '.' floor.
  * Maps are drawn as the left half of the top rows and mirrored, so they are always fair.
  */
-const { ts, r1, clamp } = require('./util');
+const { ts, r1, clamp, botLevel, levelOption, fillOption } = require('./util');
 const phys = require('../kit/phys');
 
 const COLS = 24, ROWS = 13, TILE = 60;
 const W = COLS * TILE, H = ROWS * TILE;
 const TR = 21; // tank radius
 const SPEED = 205, BULLET_V = 540, BR = 6;
-const FIRE_CD = 0.42, DASH_CD = 2.4, MINE_MAX = 2;
+const FIRE_CD = 0.3, DASH_CD = 1.3, MINE_CD = 0.9, MINE_MAX = 3;
 const HP = 3;
 const RESPAWN = 2.6;
 
@@ -78,6 +78,7 @@ class Tanks {
     this.teamMode = !!ctx.teams;
     this.timeLeft = Number(o.time) || 180;
     const fill = Number(o.bots) || 0;
+    this.lvl = botLevel(o);
     this.ts = ctx.players.map((p) => this.newTank(p.id, false, this.teamMode ? p.team : null));
     for (let i = 0; this.ts.length < fill; i++) {
       // computer tanks join the smaller team
@@ -198,9 +199,9 @@ class Tanks {
   mine(t) {
     if (!t.alive || this.phase !== 'play' || t.mineCd > 0) return;
     if (this.mines.filter((m) => m.owner === t.id).length >= MINE_MAX) return;
-    t.mineCd = 1.5;
+    t.mineCd = MINE_CD;
     this.mines.push({ x: t.x - Math.cos(t.a) * (TR + 4), y: t.y - Math.sin(t.a) * (TR + 4), owner: t.id, arm: 0.9, t: 45 });
-    if (!t.bot) this.ctx.cooldown(t.id, 'mine', 1.5);
+    if (!t.bot) this.ctx.cooldown(t.id, 'mine', MINE_CD);
     this.events.push({ e: 'mine', id: t.id });
   }
 
@@ -417,7 +418,7 @@ class Tanks {
     const ai = t.ai;
     ai.think -= dt;
     if (ai.think <= 0) {
-      ai.think = 0.35 + Math.random() * 0.2;
+      ai.think = (0.35 + Math.random() * 0.2) * this.lvl.think;
       let best = null, bd = Infinity;
       for (const o of this.ts) {
         if (o === t || !o.alive || this.friends(o, t)) continue;
@@ -446,13 +447,13 @@ class Tanks {
       // aim with a little lead and some wobble
       const lead = d / BULLET_V;
       const ax = o.x + o.vx * lead - t.x, ay = o.y + o.vy * lead - t.y;
-      t.aim += clamp(angDiff(t.aim, Math.atan2(ay, ax) + (Math.random() - 0.5) * 0.3), -5 * dt, 5 * dt); // turret turns, not snaps
-      if (d < 620 && Math.random() < 0.06 && Math.abs(angDiff(t.aim, Math.atan2(ay, ax))) < 0.25) this.fire(t);
+      t.aim += clamp(angDiff(t.aim, Math.atan2(ay, ax) + (Math.random() - 0.5) * 0.3 * this.lvl.aim), -5 * dt, 5 * dt); // turret turns, not snaps
+      if (d < 620 && Math.random() < 0.06 * this.lvl.k && Math.abs(angDiff(t.aim, Math.atan2(ay, ax))) < 0.25) this.fire(t);
     } else if (Math.hypot(mx, my) > 0) t.aim = Math.atan2(my, mx);
     // dodge incoming bullets
-    if (t.dashCd <= 0 && this.bullets.some((b) => b.owner !== t.id && Math.hypot(b.x - t.x, b.y - t.y) < 90)) { const s = Math.random() < 0.5 ? 1 : -1; t.jx = -my * s; t.jy = mx * s; this.dash(t); }
+    if (t.dashCd <= 0 && Math.random() < this.lvl.k && this.bullets.some((b) => b.owner !== t.id && Math.hypot(b.x - t.x, b.y - t.y) < 90)) { const s = Math.random() < 0.5 ? 1 : -1; t.jx = -my * s; t.jy = mx * s; this.dash(t); }
     if (Math.random() < 0.003) this.mine(t);
-    t.jx = mx; t.jy = my;
+    t.jx = mx * this.lvl.speed; t.jy = my * this.lvl.speed;
   }
   /** Breadth-first search over free tiles; returns waypoints (tile centres). */
   path(x1, y1, x2, y2) {
@@ -536,7 +537,8 @@ module.exports = {
     { id: 'mode', label: 'Mode', def: 'ffa', choices: [{ v: 'ffa', label: 'Free-for-all' }, { v: 'teams', label: 'Red vs Blue' }] },
     { id: 'time', label: 'Match length', def: 180, choices: [{ v: 120, label: '2 min' }, { v: 180, label: '3 min' }, { v: 300, label: '5 min' }] },
     { id: 'map', label: 'Arena', def: 'random', choices: [{ v: 'random', label: 'Random' }, { v: 'yard', label: 'Crate Yard' }, { v: 'fort', label: 'Snow Fort' }, { v: 'maze', label: 'City Maze' }] },
-    { id: 'bots', label: 'Computer tanks', def: 4, choices: [{ v: 0, label: 'None' }, { v: 4, label: 'Fill to 4' }, { v: 6, label: 'Fill to 6' }] },
+    fillOption('bots', 'Computer tanks', [2, 4, 6], 4),
+    levelOption(),
   ],
   create: (ctx) => new Tanks(ctx),
   _test: { MAPS, buildMap, COLS, ROWS },

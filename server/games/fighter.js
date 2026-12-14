@@ -2,23 +2,26 @@
 /**
  * Brawl - side-view fighting game. 1v1 duel (the main mode), or 3-4 player free-for-all / 2v2.
  *
- * Phone: joystick + PUNCH / KICK / DODGE.
- *   stick: walk, up = jump, down = crouch, hold away from the opponent = block (down-away = low block)
+ * Phone: joystick + PUNCH / KICK / JUMP.
+ *   stick: walk, down = crouch, hold away from the opponent = block (down-away = low block)
+ *   JUMP button jumps (towards where the stick points); down + JUMP = dodge roll with invincibility
  *   P, P, P            jab chain (3rd hit launches)        P, P, K   finisher kick (knockdown)
  *   K, K               kick into roundhouse                down+P    rising uppercut (launcher)
  *   down+K             sweep (low, knockdown)              in the air: P air punch, K dive kick (overhead)
- *   forward+P / forward+K   two specials per character
- *   DODGE: quick roll with invincibility. When the super meter is full the third button becomes SUPER.
+ *   up+P / up+K        two specials per character (stick up no longer jumps, so walking never triggers them)
+ *   PUNCH + KICK together when the super meter is full = SUPER.
  * Hits cause hit-stop (a tiny freeze), screen shake on the big screen, and combos scale damage down.
  *
  * World: stage 1400 wide, x = -700..700, y = height above the floor (up is +).
  */
-const { ts, r1, clamp } = require('./util');
+const { ts, r1, clamp, botLevel, levelOption } = require('./util');
 
 const HALF = 700;
 const BODY_W = 30;
 const GRAV = 2600;
-const BUFFER = 0.22; // input buffer, generous for Wi-Fi lag
+const BUFFER = 0.28; // input buffer, generous for Wi-Fi lag
+const SUPER_PAIR = 0.2; // PUNCH and KICK pressed this close together = SUPER
+const DODGE_CD = 0.45;
 const ROUND_TIME = 60;
 
 // move: s startup, a active, r recovery (seconds); box [x0, x1, y0, y1] in front of the fighter (y from the feet up)
@@ -41,21 +44,21 @@ const CHARACTERS = [
     id: 'blaze', name: 'Blaze', icon: '🔥', desc: 'All-rounder. Flame dash + fireball',
     hp: 100, speed: 1, jump: 1000, dmgK: 1,
     sp1: { name: 'Flame Dash', s: 0.12, a: 0.18, r: 0.3, dmg: 13, box: [10, 95, 70, 140], kb: [460, 260], hs: 0.5, dash: 820, kd: true },
-    sp2: { name: 'Fireball', s: 0.18, a: 0.05, r: 0.32, proj: { v: 640, dmg: 10, r: 26, kb: [300, 120], hs: 0.45, y: 105 }, cd: 1.3 },
+    sp2: { name: 'Fireball', s: 0.18, a: 0.05, r: 0.32, proj: { v: 640, dmg: 10, r: 26, kb: [300, 120], hs: 0.45, y: 105 }, cd: 0.8 },
     sup: { name: 'Dragon Fire', s: 0.35, a: 0.05, r: 0.5, proj: { v: 820, dmg: 26, r: 60, kb: [700, 500], hs: 0.9, y: 100, big: true, kd: true } },
   },
   {
     id: 'rocky', name: 'Rocky', icon: '🪨', desc: 'Big and tough. Charge + ground slam',
     hp: 125, speed: 0.82, jump: 900, dmgK: 1.15,
     sp1: { name: 'Rhino Charge', s: 0.14, a: 0.28, r: 0.32, dmg: 14, box: [5, 85, 40, 140], kb: [560, 300], hs: 0.55, dash: 640, armor: true, kd: true },
-    sp2: { name: 'Ground Slam', s: 0.26, a: 0.1, r: 0.36, dmg: 11, box: [-200, 200, -5, 50], kb: [380, 520], hs: 0.6, type: 'low', kd: true, slam: true, cd: 1.4 },
+    sp2: { name: 'Ground Slam', s: 0.26, a: 0.1, r: 0.36, dmg: 11, box: [-200, 200, -5, 50], kb: [380, 520], hs: 0.6, type: 'low', kd: true, slam: true, cd: 0.9 },
     sup: { name: 'Earthquake', s: 0.4, a: 0.2, r: 0.5, dmg: 28, box: [-900, 900, -5, 60], kb: [500, 900], hs: 1, kd: true, slam: true, unblockable: true },
   },
   {
     id: 'kiko', name: 'Kiko', icon: '🌀', desc: 'Fast and tricky. Flurry + flying kick',
     hp: 90, speed: 1.22, jump: 1120, dmgK: 0.92,
     sp1: { name: 'Flurry', s: 0.08, a: 0.36, r: 0.24, dmg: 4, box: [10, 90, 70, 145], kb: [90, 0], hs: 0.3, multi: 4 },
-    sp2: { name: 'Flying Kick', s: 0.12, a: 0.32, r: 0.18, dmg: 12, box: [10, 100, 20, 110], kb: [520, 280], hs: 0.5, leap: [760, 560], kd: true, cd: 1.1 },
+    sp2: { name: 'Flying Kick', s: 0.12, a: 0.32, r: 0.18, dmg: 12, box: [10, 100, 20, 110], kb: [520, 280], hs: 0.5, leap: [760, 560], kd: true, cd: 0.7 },
     sup: { name: 'Shadow Strike', s: 0.25, a: 0.45, r: 0.45, dmg: 6, box: [-40, 120, 20, 160], kb: [200, 160], hs: 0.5, multi: 5, teleport: true, unblockable: true },
   },
 ];
@@ -67,17 +70,18 @@ class Fighter {
     this.ctx = ctx;
     this.target = Number(ctx.options.wins) || 2;
     this.teamMode = !!ctx.teams;
-    this.cpuLevel = ctx.options.cpu || 'normal';
+    this.lvl = botLevel(ctx.options);
+    this.clockT = 0; // seconds since the match started (for PUNCH+KICK pairing)
     this.fs = ctx.players.map((p) => this.newFighter(p.id, CHAR[p.char] || CHARACTERS[0], this.teamMode ? p.team : null, false));
-    // practice: a lone player fights a computer opponent
-    if (this.fs.length === 1 || ctx.options.addcpu === 'yes') {
-      const n = this.fs.length === 1 ? 1 : this.fs.length % 2 === 1 && this.teamMode ? 1 : 1;
-      for (let i = 0; i < n; i++) {
-        const ch = CHARACTERS[(i + 1) % 3];
-        const f = this.newFighter('cpu' + i, ch, this.teamMode ? 1 - (this.fs[0].team || 0) : null, true);
-        f.name = CPU_NAMES[i];
-        this.fs.push(f);
-      }
+    // computer fighters: the chosen number (a lone player always gets one); in 2v2 they join the smaller team
+    const n = Math.min(4 - this.fs.length, Math.max(Number(ctx.options.bots) || 0, this.fs.length === 1 ? 1 : 0));
+    for (let i = 0; i < n; i++) {
+      const ch = CHARACTERS[(i + 1) % 3];
+      let team = null;
+      if (this.teamMode) { const red = this.fs.filter((q) => q.team === 0).length; team = red <= this.fs.length - red ? 0 : 1; }
+      const f = this.newFighter('cpu' + i, ch, team, true);
+      f.name = CPU_NAMES[i % CPU_NAMES.length];
+      this.fs.push(f);
     }
     this.byId = new Map(this.fs.map((f) => [f.id, f]));
     this.round = 0;
@@ -95,7 +99,7 @@ class Fighter {
       hp: ch.hp, meter: 0, wins: 0, dealt: 0,
       st: 'idle', t: 0, mv: null, mvT: 0, hitDone: null, hits: 0, chainOk: false,
       hs: 0, hitstop: 0, inv: 0, armor: 0, kdT: 0, combo: 0, juggles: 0,
-      jx: 0, jy: 0, upWas: false, buf: null, bufT: 0, cds: {}, dodgeCd: 0,
+      jx: 0, jy: 0, upWas: false, buf: null, bufT: 0, cds: {}, dodgeCd: 0, lastP: -9, lastK: -9,
       blocking: false, lastUi: '', ai: { t: 0, plan: null },
     };
   }
@@ -121,13 +125,13 @@ class Fighter {
   padUi(f, force) {
     if (f.cpu) return;
     const sup = f.meter >= 100;
-    const hint = f.out ? '💥 K.O.! Wait for the next round' : sup ? '⚡ SUPER READY! Press SUPER' : '↓+P uppercut · ↓+K sweep · →+P / →+K specials';
-    const sig = (sup ? 'S' : 'D') + hint;
+    const hint = f.out ? '💥 K.O.! Wait for the next round' : sup ? '⚡ SUPER READY! Press PUNCH + KICK together' : '↑+P / ↑+K specials · ↓+P uppercut · ↓+JUMP dodge';
+    const sig = hint;
     if (!force && sig === f.lastUi) return;
     f.lastUi = sig;
     this.ctx.ui(f.id, {
       mode: 'pad', stick: true, landscape: true,
-      buttons: [{ id: 'p', label: 'PUNCH', icon: 'fist' }, { id: 'k', label: 'KICK', icon: 'kick' }, sup ? { id: 'd', label: 'SUPER', icon: 'bolt' } : { id: 'd', label: 'DODGE', icon: 'dodge' }],
+      buttons: [{ id: 'p', label: 'PUNCH', icon: 'fist' }, { id: 'k', label: 'KICK', icon: 'kick' }, { id: 'j', label: sup ? 'JUMP ⚡' : 'JUMP', icon: 'up' }],
       hint,
     });
   }
@@ -142,7 +146,16 @@ class Fighter {
       return;
     }
     if (d.p === 0) return;
-    if (d.b === 'p' || d.b === 'k' || d.b === 'd') { f.buf = d.b.toUpperCase(); f.bufT = BUFFER; }
+    this.press(f, d.b === 'p' ? 'P' : d.b === 'k' ? 'K' : d.b === 'j' ? 'J' : d.b === 'd' ? 'D' : null);
+  }
+
+  /** Buffer a button press. PUNCH and KICK close together with a full meter = SUPER. */
+  press(f, b) {
+    if (!b) return;
+    if (b === 'P') f.lastP = this.clockT;
+    if (b === 'K') f.lastK = this.clockT;
+    if ((b === 'P' || b === 'K') && f.meter >= 100 && Math.abs(f.lastP - f.lastK) < SUPER_PAIR) b = 'S';
+    f.buf = b; f.bufT = BUFFER;
   }
 
   // ---------------------------------------------------------------- helpers
@@ -154,7 +167,8 @@ class Fighter {
   }
   dirs(f) {
     const fwd = f.jx * f.f > 0.45, back = f.jx * f.f < -0.45;
-    return { fwd, back, up: f.jy < -0.55, down: f.jy > 0.55 };
+    // up/down only count when the stick is mostly vertical, so walking diagonally doesn't crouch or fire specials
+    return { fwd, back, up: f.jy < -0.5 && -f.jy > Math.abs(f.jx) * 0.6, down: f.jy > 0.55 && f.jy > Math.abs(f.jx) * 0.7 };
   }
   free(f) { return f.st === 'idle' || f.st === 'walk' || f.st === 'crouch'; }
   buzz(f, p) { if (!f.cpu) this.ctx.buzz(f.id, p); }
@@ -181,21 +195,14 @@ class Fighter {
   /** Turn a buffered button press into an action. */
   act(f) {
     if (!f.buf) return;
-    const b = f.buf;
+    let b = f.buf;
     const d = this.dirs(f);
     const air = f.y > 0;
-    // chains: during a move's recovery after it connected (or whiffed late), the next button continues the chain
-    if (f.st === 'attack') {
-      const m = f.mdef;
-      if (m.chain && m.chain[b] && f.mvT > m.s && f.mvT < m.s + m.a + m.r && f.mvT > m.s + m.a * 0.5) {
+    // SUPER (PUNCH + KICK together): also cancels the start of a normal move
+    if (b === 'S') {
+      const early = f.st === 'attack' && f.mv !== 'super' && f.mvT < f.mdef.s + f.mdef.a;
+      if (f.meter >= 100 && !air && (this.free(f) || f.st === 'blockstun' || early)) {
         f.buf = null;
-        this.startMove(f, m.chain[b]);
-      }
-      return;
-    }
-    if (b === 'D') {
-      f.buf = null;
-      if (f.meter >= 100 && !air && (this.free(f) || f.st === 'blockstun')) {
         f.meter = 0;
         this.padUi(f);
         this.startMove(f, 'super', f.ch.sup);
@@ -203,10 +210,32 @@ class Fighter {
         this.buzz(f, [40, 30, 80]);
         return;
       }
-      if (f.dodgeCd > 0 || air || !this.free(f)) return;
-      const dir = Math.abs(f.jx) > 0.3 ? Math.sign(f.jx) : -f.f;
-      f.st = 'dodge'; f.t = 0.34; f.inv = 0.26; f.vx = dir * 560; f.dodgeCd = 0.75;
-      this.events.push({ e: 'dodge', id: f.id });
+      b = f.buf = f.lastP > f.lastK ? 'P' : 'K'; // not possible right now: treat it as the last button pressed
+    }
+    // chains: during a move's recovery after it connected (or whiffed late), the next button continues the chain
+    if (f.st === 'attack') {
+      const m = f.mdef;
+      const bb = f.buf;
+      if (m.chain && m.chain[bb] && f.mvT > m.s + m.a * 0.3 && f.mvT < m.s + m.a + m.r + 0.04) {
+        f.buf = null;
+        this.startMove(f, m.chain[bb]);
+      }
+      return;
+    }
+    // JUMP: jump; with the stick held down it is a dodge roll instead (old 'D' button = dodge too)
+    if (b === 'J' || b === 'D') {
+      if (air || !(this.free(f) || f.st === 'blockstun' && b === 'D')) return; // stays buffered until free
+      f.buf = null;
+      if (b === 'D' || d.down) {
+        if (f.dodgeCd > 0) return;
+        const dir = Math.abs(f.jx) > 0.3 ? Math.sign(f.jx) : -f.f;
+        f.st = 'dodge'; f.t = 0.34; f.inv = 0.26; f.vx = dir * 560; f.dodgeCd = DODGE_CD;
+        this.events.push({ e: 'dodge', id: f.id });
+        return;
+      }
+      f.st = 'jump'; f.vy = f.ch.jump; f.y = 1;
+      f.vx = Math.abs(f.jx) > 0.3 ? Math.sign(f.jx) * 300 * f.ch.speed : 0;
+      this.events.push({ e: 'jump', id: f.id });
       return;
     }
     if (air) {
@@ -215,7 +244,7 @@ class Fighter {
     }
     if (!this.free(f)) return;
     f.buf = null;
-    if (d.fwd) {
+    if (d.up) {
       const sp = b === 'P' ? f.ch.sp1 : f.ch.sp2;
       const key = b === 'P' ? 'sp1' : 'sp2';
       if (sp.cd && (f.cds[key] || 0) > 0) { this.startMove(f, b === 'P' ? 'jab' : 'kick'); return; }
@@ -236,6 +265,7 @@ class Fighter {
       for (const f of this.fs) this.physics(f, dt, true);
       return true;
     }
+    this.clockT += dt;
     if (this.phase === 'fight') {
       this.clock = Math.max(0, this.clock - dt);
       for (const f of this.fs) if (f.cpu || !this.ctx.isConnected(f.id)) this.think(f, dt);
@@ -267,6 +297,7 @@ class Fighter {
     f.bufT -= dt;
     if (f.bufT <= 0) f.buf = null;
     f.dodgeCd = Math.max(0, f.dodgeCd - dt);
+    if (f.buf === 'S' && f.meter < 100) f.buf = f.lastP > f.lastK ? 'P' : 'K';
     f.inv = Math.max(0, f.inv - dt);
     for (const k in f.cds) f.cds[k] = Math.max(0, f.cds[k] - dt);
     const d = this.dirs(f);
@@ -280,11 +311,7 @@ class Fighter {
       case 'idle': case 'walk': case 'crouch': {
         f.blocking = false;
         if (!live) { f.vx = 0; f.st = 'idle'; break; }
-        if (d.up && !f.upWas) {
-          f.st = 'jump'; f.vy = f.ch.jump; f.y = 1;
-          f.vx = Math.abs(f.jx) > 0.3 ? Math.sign(f.jx) * 300 * f.ch.speed : 0;
-          this.events.push({ e: 'jump', id: f.id });
-        } else if (d.down) {
+        if (d.down) {
           f.st = 'crouch'; f.vx = 0;
           f.blocking = d.back || (f.jx * f.f < -0.25);
         } else if (Math.abs(f.jx) > 0.3) {
@@ -531,7 +558,7 @@ class Fighter {
     if (!o || f.out) { f.jx = 0; f.jy = 0; return; }
     const dist = Math.abs(o.x - f.x);
     const toward = Math.sign(o.x - f.x) || 1;
-    const lvl = this.cpuLevel === 'easy' ? 0.55 : this.cpuLevel === 'hard' ? 1.25 : 0.85;
+    const lvl = this.lvl.k;
     // block an incoming attack sometimes
     if (o.st === 'attack' && dist < 160 && Math.random() < 0.06 * lvl) {
       f.jx = -toward; f.jy = o.mdef && o.mdef.type === 'low' ? 1 : 0;
@@ -542,12 +569,12 @@ class Fighter {
     ai.t = (0.16 + Math.random() * 0.2) / lvl;
     f.jy = 0;
     const r = Math.random();
-    if (f.meter >= 100 && dist < 400 && r < 0.5) { f.buf = 'D'; f.bufT = BUFFER; return; }
+    if (f.meter >= 100 && dist < 400 && r < 0.5) { f.buf = 'S'; f.bufT = BUFFER; return; }
     if (dist > 520) { f.jx = toward; if (r < 0.15) { f.jx = toward; f.buf = 'K'; f.bufT = BUFFER; } return; }
     if (dist > 120) {
       f.jx = toward;
-      if (r < 0.12) f.jy = -1; // jump in
-      else if (r < 0.3) { f.buf = Math.random() < 0.5 ? 'K' : 'P'; f.bufT = BUFFER; } // special while moving forward
+      if (r < 0.12) { f.buf = 'J'; f.bufT = BUFFER; } // jump in
+      else if (r < 0.3) { f.jy = -0.9; f.buf = Math.random() < 0.5 ? 'K' : 'P'; f.bufT = BUFFER; } // up + button = special
       return;
     }
     // close range
@@ -555,6 +582,7 @@ class Fighter {
     if (r < 0.15) { f.jy = 1; f.buf = Math.random() < 0.5 ? 'K' : 'P'; f.bufT = BUFFER; }
     else if (r < 0.75) { f.buf = Math.random() < 0.6 ? 'P' : 'K'; f.bufT = BUFFER; }
     else if (r < 0.85 && f.dodgeCd <= 0) { f.buf = 'D'; f.bufT = BUFFER; }
+    else if (r < 0.9) { f.buf = 'J'; f.bufT = BUFFER; }
   }
 
   // ---------------------------------------------------------------- output
@@ -600,15 +628,16 @@ module.exports = {
   max: 4,
   howTo: [
     'Knock out your opponent. Win rounds to win the match.',
-    'Chain buttons: P,P,P · P,P,K · K,K. Down+P uppercut, down+K sweep. Forward+P / forward+K = specials.',
-    'Hold the stick AWAY from the enemy to block (down-away blocks sweeps). DODGE rolls through attacks.',
-    'Hitting fills your super meter. When it\'s full, DODGE becomes SUPER!',
+    'Chain buttons: P,P,P · P,P,K · K,K. Down+P uppercut, down+K sweep. Stick UP + P / UP + K = specials.',
+    'Hold the stick AWAY from the enemy to block (down-away blocks sweeps). JUMP jumps; down + JUMP rolls through attacks.',
+    'Hitting fills your super meter. When it\'s full, press PUNCH + KICK together for your SUPER!',
   ],
   controlsHelp: [
-    { k: '🕹️', t: 'Walk · up = jump · down = crouch · away = block' },
-    { k: 'PUNCH', t: 'Jab chain, down+P uppercut, forward+P special' },
-    { k: 'KICK', t: 'Kick chain, down+K sweep, forward+K special' },
-    { k: 'DODGE', t: 'Roll with invincibility (becomes SUPER when full)' },
+    { k: '🕹️', t: 'Walk · down = crouch · away = block · up + button = special' },
+    { k: 'PUNCH', t: 'Jab chain, down+P uppercut, up+P special' },
+    { k: 'KICK', t: 'Kick chain, down+K sweep, up+K special' },
+    { k: 'JUMP', t: 'Jump · down+JUMP = dodge roll' },
+    { k: 'P + K', t: 'SUPER (when the meter is full)' },
   ],
   characters: CHARACTERS.map(({ id, name, icon, desc }) => ({ id, name, icon, desc })),
   teams: { count: 2, names: ['Red', 'Blue'], colors: ['#ff5d73', '#4dabf7'], when: (o) => o.mode === 'teams', balanced: true },
@@ -616,7 +645,8 @@ module.exports = {
     { id: 'mode', label: 'Mode', def: 'ffa', choices: [{ v: 'ffa', label: 'Everyone vs everyone' }, { v: 'teams', label: '2 vs 2 teams' }] },
     { id: 'wins', label: 'Rounds to win', def: 2, choices: [{ v: 1, label: '1' }, { v: 2, label: '2' }, { v: 3, label: '3' }] },
     { id: 'stage', label: 'Stage', def: 'mix', choices: [{ v: 'mix', label: 'Mix' }, { v: 'durbar', label: 'Durbar Square' }, { v: 'dojo', label: 'Mountain Dojo' }, { v: 'market', label: 'Night Market' }] },
-    { id: 'cpu', label: 'Computer (practice)', def: 'normal', choices: [{ v: 'easy', label: 'Easy' }, { v: 'normal', label: 'Normal' }, { v: 'hard', label: 'Hard' }] },
+    { id: 'bots', label: 'Computer fighters', def: 0, choices: [{ v: 0, label: 'Only if alone' }, { v: 1, label: 'Add 1' }, { v: 2, label: 'Add 2' }, { v: 3, label: 'Add 3' }] },
+    levelOption(),
   ],
   create: (ctx) => new Fighter(ctx),
   _test: { BASE, CHARACTERS },

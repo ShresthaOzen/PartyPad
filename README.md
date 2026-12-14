@@ -3,18 +3,19 @@
 Your own AirConsole-style party game site. One screen (laptop / PC / TV browser) is the console,
 everyone's phone is the controller. 1–8 players, no app to install.
 
-**Games** (every action game fills empty seats with computer players, so even 1–2 people get a full match):
+**Games** (every action game can add computer players, None or Fill to N, at Easy / Normal / Hard, so even 1–2 people get a full match):
 
 | Game | What it is | Players |
 |---|---|---|
-| 🥊 Sumo Bumpers | Push friends off the ring. 3 wrestlers, 3 arenas, FFA or Red vs Blue | 2–8 |
-| ⚽ Football | Top-down football, computer keepers. "One each" or "Full team" (5-a-side, SWITCH between players) | 2 or 4 |
-| 🏎️ Kart Rush | Top-down racing, 3 tracks, drifting, items (nitro, oil, rockets, shield), computer karts | 1–6 |
-| 🥋 Brawl | Side-view fighter: combos, blocking, 2 specials + a super per fighter, 3 stages, FFA or 2v2 | 1–4 |
+| 🥊 Sumo Bumpers | Push friends off the ring. 3 wrestlers, 3 arenas, FFA or Red vs Blue, computer wrestlers | 1–8 |
+| ⚽ Football | TV-style close camera that follows the ball, ball stays at your feet, weighted passes, minimap. Keepers only or Full teams (5- or 7-a-side, SWITCH) | 2 or 4 |
+| 🏎️ Kart Rush | Split-screen racing with a fake-3D camera behind every kart (or the whole track top-down), 3 tracks, drifting, items, computer karts | 1–6 |
+| 🥋 Brawl | Side-view fighter: PUNCH / KICK / JUMP, up+button specials, P+K super, down+JUMP dodge, 3 stages, FFA or 2v2 | 1–4 |
 | 🎯 Tank Battle | Arena shooter: bouncing bullets, mines, crates, power-ups, 3 maps, FFA or teams | 1–8 |
 | 💥 Bomb Arena | Grid bomber: chain reactions, power-ups, kicking bombs, sudden death | 1–8 |
 | 🎨 Paint Turf | Paint the most floor; paint bombs and dashes splat people, FFA or Pink vs Blue | 1–8 |
 | 🔥 Hot Potato | Tag people to get rid of the bomb before the secret fuse runs out | 1–8 |
+| 🏗️ Tower Up | Stack floors on your own tower; overhang is sliced off, perfect drops charge powers (WIND / SPEED / SHRINK), wind gusts | 1–6 |
 | 🏒 Air Hockey | Fast 1v1 or 2v2 air hockey with SMASH, 3-minute clock, golden goal, computer fill | 1–4 |
 | 🐍 Snake Arena · 🧠 Quick Quiz (Nepal questions too) · ⚡ Tap Rush | Classic quick party games | 1–8 |
 
@@ -109,6 +110,11 @@ A game object has `start()`, `input(playerId, data)`, `tick(dt)` (return true to
 - `ctx.buzz(pid, 40)` or `ctx.buzz(pid, [60, 40, 60])` → vibrate a phone
 - `ctx.cooldown(pid, 'kick', 1.5)` → cooldown ring on a button
 - `server/kit/phys.js` → `collideCircles` (with mass), `bounceInRect`, `circleVsRect`, `damp`, `clampLen`
+- computer players (`server/games/util.js`): add `fillOption('cpu', 'Computer players', [2, 4, 6], 4)` and `levelOption()` to
+  `options`, then `const L = botLevel(ctx.options)` gives `k` (decision quality), `think` (time between decisions),
+  `speed` and `aim` multipliers for Easy / Normal / Hard. Give bots `cpu: true`, `name`, `color` in the state and leave them
+  out of `results()`.
+- the phone sends the stick as volatile messages (dropped, never replayed late) and re-sends it every 200 ms while held.
 
 **2. Big-screen drawing** in `public/js/games/<id>.js` as `PartyGames.<id> = { create(stage, api) }`,
 plus a `<script>` line in `public/host.html`. `api.player(id)`, `api.teams`, `api.options` are available.

@@ -9,12 +9,12 @@
  * World 1440 x 800, paint grid of 20-unit cells (72 x 40). Owner -1 = bare floor; otherwise a slot
  * (player index in free-for-all, team index in team mode).
  */
-const { ts, r1, clamp } = require('./util');
+const { ts, r1, clamp, botLevel, levelOption, fillOption } = require('./util');
 const phys = require('../kit/phys');
 
 const W = 1440, H = 800, CELL = 20, GW = W / CELL, GH = H / CELL;
 const PR = 18, SPEED = 250, ROLL_R = 30;
-const SPLAT_CD = 2.2, DASH_CD = 1.8;
+const SPLAT_CD = 1.3, DASH_CD = 1.0;
 const COLORS = ['#ff4d6d', '#4dabf7', '#ffd43b', '#69db7c', '#b197fc', '#ff922b', '#3bc9db', '#f783ac'];
 const CPU_NAMES = ['Picasso', 'Splash', 'Drip', 'Blot'];
 // a few pillars to run around (can't be painted)
@@ -26,6 +26,7 @@ class Paint {
     this.teamMode = !!ctx.teams;
     this.timeLeft = Number(ctx.options.time) || 90;
     const fill = Number(ctx.options.cpu) || 0;
+    this.lvl = botLevel(ctx.options);
     this.ps = ctx.players.map((p, i) => this.newPlayer(p.id, false, i, this.teamMode ? p.team : null));
     for (let i = 0; this.ps.length < fill; i++) {
       let team = null;
@@ -224,7 +225,7 @@ class Paint {
     const ai = p.ai;
     ai.t -= dt;
     if (ai.t <= 0 || Math.hypot(ai.tx - p.x, ai.ty - p.y) < 30) {
-      ai.t = 1.2 + Math.random();
+      ai.t = (1.2 + Math.random()) * this.lvl.think;
       // look for a nearby patch that isn't ours yet
       let best = null, bs = -Infinity;
       for (let k = 0; k < 14; k++) {
@@ -237,11 +238,11 @@ class Paint {
       if (best) [ai.tx, ai.ty] = best;
     }
     const dx = ai.tx - p.x, dy = ai.ty - p.y, d = Math.hypot(dx, dy) || 1;
-    p.jx = dx / d; p.jy = dy / d;
-    p.fx = p.jx; p.fy = p.jy;
+    p.fx = dx / d; p.fy = dy / d;
+    p.jx = p.fx * this.lvl.speed; p.jy = p.fy * this.lvl.speed;
     const foe = this.ps.find((o) => o.slot !== p.slot && o.stunT <= 0 && Math.hypot(o.x - p.x, o.y - p.y) < 140);
-    if (foe && Math.random() < 0.04) { const m = Math.hypot(foe.x - p.x, foe.y - p.y) || 1; p.fx = (foe.x - p.x) / m; p.fy = (foe.y - p.y) / m; this.dash(p); }
-    else if (Math.random() < 0.015) this.splat(p);
+    if (foe && Math.random() < 0.04 * this.lvl.k) { const m = Math.hypot(foe.x - p.x, foe.y - p.y) || 1; p.fx = (foe.x - p.x) / m; p.fy = (foe.y - p.y) / m; this.dash(p); }
+    else if (Math.random() < 0.015 * this.lvl.k) this.splat(p);
   }
 
   state() {
@@ -298,7 +299,8 @@ module.exports = {
   options: [
     { id: 'mode', label: 'Mode', def: 'ffa', choices: [{ v: 'ffa', label: 'Free-for-all' }, { v: 'teams', label: 'Pink vs Blue' }] },
     { id: 'time', label: 'Time', def: 90, choices: [{ v: 60, label: '1 min' }, { v: 90, label: '1.5 min' }, { v: 150, label: '2.5 min' }] },
-    { id: 'cpu', label: 'Computer painters', def: 4, choices: [{ v: 0, label: 'None' }, { v: 4, label: 'Fill to 4' }, { v: 6, label: 'Fill to 6' }] },
+    fillOption('cpu', 'Computer painters', [2, 4, 6], 4),
+    levelOption(),
   ],
   create: (ctx) => new Paint(ctx),
 };

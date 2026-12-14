@@ -28,98 +28,111 @@
       const teams = api.teams || { names: ['Red', 'Blue'], colors: ['#ff5d73', '#4dabf7'] };
       const L = {};
 
-      // ---------- static stadium + pitch (cached) ----------
-      const stadium = PP.layer((g, w, h, low) => {
-        const F = L.F;
-        const gr = g.createLinearGradient(0, 0, 0, h);
+      // ---------- static stadium + pitch: one big cached picture in world space ----------
+      // The pitch is bigger than the screen, so the camera shows part of it and follows the ball.
+      // The picture is painted once per size (no per-frame stadium drawing) and blitted with drawImage.
+      const VIEW_W = 820; // world units across a 16:9 screen (about half the pitch, like a TV broadcast)
+      const cam = { x: 0, y: 0, ok: false };
+      const world = { c: document.createElement('canvas'), key: '', s: 1 };
+      function paintWorld(F, sc, low) {
+        const B = L.B;
+        const key = `${F.HW}|${F.HH}|${Math.round(sc * 1000)}|${low}`;
+        if (key === world.key) return;
+        world.key = key;
+        const s = low ? 0.6 : 1;
+        world.s = s;
+        const W = (B.x1 - B.x0) * sc, H = (B.y1 - B.y0) * sc * TILT;
+        world.c.width = Math.ceil(W * s);
+        world.c.height = Math.ceil(H * s);
+        const g = world.c.getContext('2d');
+        g.setTransform(s, 0, 0, s, 0, 0);
+        const X = (x) => (x - B.x0) * sc, Y = (y) => (y - B.y0) * sc * TILT;
+        const m = L.margin;
+        const gr = g.createLinearGradient(0, 0, 0, H);
         gr.addColorStop(0, '#0b1026');
         gr.addColorStop(1, '#151a33');
         g.fillStyle = gr;
-        g.fillRect(0, 0, w, h);
-        // stands with crowd, above the pitch and at both ends
+        g.fillRect(0, 0, W, H);
+        // stands with crowd all around the pitch (far side, both ends, near side seen from behind)
         const rnd = PP.rng(4);
         const s0 = Math.max(5, L.u * 0.32);
-        const boardsTop = L.sy(-F.HH) - L.margin - 26;
-        for (let y = L.hudH + 14, row = 0; y < h; y += s0 * 2.5, row++) {
+        const gx0 = X(-F.HW - F.GD) - m, gx1 = X(F.HW + F.GD) + m;
+        const gy0 = Y(-F.HH) - m, gy1 = Y(F.HH) + m;
+        for (let y = s0, row = 0; y < H; y += s0 * 2.5, row++) {
           g.fillStyle = row % 2 ? '#1f2440' : '#1a1f38';
-          g.fillRect(0, y + s0 * 0.6, w, s0 * 0.45);
-          for (let x = s0, col = 0; x < w; x += s0 * 2.4, col++) {
-            const behind = y < boardsTop - s0;
-            const ends = x < L.sx(-F.HW - F.GD) - L.margin - 16 || x > L.sx(F.HW + F.GD) + L.margin + 16;
-            if (!behind && !ends) continue;
+          g.fillRect(0, y + s0 * 0.6, W, s0 * 0.45);
+          for (let x = s0, col = 0; x < W; x += s0 * 2.4, col++) {
+            const far = y < gy0 - 26 - s0;
+            const near = y > gy1 + s0 * 2.2;
+            const ends = x < gx0 - 16 || x > gx1 + 16;
+            if (!far && !near && !ends) continue;
             if (col % 11 === 5 || rnd() < 0.1) continue;
-            PP.crowdPerson(g, x + (rnd() - 0.5) * s0 * 0.4, y, s0, rnd, false);
+            PP.crowdPerson(g, x + (rnd() - 0.5) * s0 * 0.4, y, s0, rnd, near);
           }
         }
         g.fillStyle = 'rgba(8,10,25,0.45)';
-        g.fillRect(0, L.hudH, w, h);
-        // floodlights
-        for (const lx of [w * 0.08, w * 0.92]) {
-          const fl = g.createRadialGradient(lx, L.hudH + 20, 4, lx, L.hudH + 20, 160);
-          fl.addColorStop(0, 'rgba(255,255,235,0.9)');
-          fl.addColorStop(0.15, 'rgba(255,255,220,0.35)');
-          fl.addColorStop(1, 'rgba(255,255,220,0)');
-          g.fillStyle = fl;
-          g.fillRect(lx - 160, L.hudH - 140, 320, 320);
-          g.fillStyle = '#e9ecef';
-          for (let k = 0; k < 3; k++) for (let j = 0; j < 2; j++) g.fillRect(lx - 14 + k * 10, L.hudH + 10 + j * 9, 8, 7);
-        }
+        g.fillRect(0, 0, W, H);
         // grass surround
-        const gx0 = L.sx(-F.HW - F.GD) - L.margin, gx1 = L.sx(F.HW + F.GD) + L.margin;
-        const gy0 = L.sy(-F.HH) - L.margin, gy1 = L.sy(F.HH) + L.margin;
         g.fillStyle = '#2f7a35';
         g.fillRect(gx0, gy0, gx1 - gx0, gy1 - gy0);
         // ad boards along the far touchline
         const ads = [['PARTYPAD', '#7048e8'], ['GOAL!', '#e8590c'], ['⚽ KICK OFF', '#1971c2'], ['LAN PARTY', '#2f9e44'], ['PLAY AGAIN', '#c2255c']];
-        const bw = (gx1 - gx0) / ads.length;
-        ads.forEach(([txt, col], i) => {
+        const nAds = 10, bw = (gx1 - gx0) / nAds;
+        g.font = '900 13px ui-rounded, "Segoe UI", system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        for (let i = 0; i < nAds; i++) {
+          const [txt, col] = ads[i % ads.length];
           g.fillStyle = col;
           g.fillRect(gx0 + i * bw + 1, gy0 - 24, bw - 2, 22);
           g.fillStyle = 'rgba(255,255,255,0.9)';
-          g.font = '900 13px ui-rounded, "Segoe UI", system-ui, sans-serif';
-          g.textAlign = 'center';
-          g.textBaseline = 'middle';
           g.fillText(txt, gx0 + i * bw + bw / 2, gy0 - 13);
-        });
-        // mowed stripes
-        const x0 = L.sx(-F.HW), x1 = L.sx(F.HW), y0 = L.sy(-F.HH), y1 = L.sy(F.HH);
-        const n = 12;
-        for (let i = 0; i < n; i++) {
-          g.fillStyle = i % 2 ? '#3d9a42' : '#45a84a';
-          g.fillRect(x0 + ((x1 - x0) * i) / n, y0, (x1 - x0) / n + 1, y1 - y0);
         }
+        // mowed stripes: big circles around the centre spot, like the reference broadcast
+        const x0 = X(-F.HW), x1 = X(F.HW), y0 = Y(-F.HH), y1 = Y(F.HH);
+        g.save();
+        g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip();
+        g.fillStyle = '#3d9a42';
+        g.fillRect(x0, y0, x1 - x0, y1 - y0);
+        const ring = 82, rMax = Math.hypot(F.HW, F.HH) + ring;
+        for (let r = Math.ceil(rMax / ring) * ring, i = 0; r > 0; r -= ring, i++) {
+          g.fillStyle = i % 2 ? '#3d9a42' : '#47aa4b';
+          g.beginPath(); g.ellipse(X(0), Y(0), r * sc, r * sc * TILT, 0, 0, Math.PI * 2); g.fill();
+        }
+        g.restore();
         if (!low) {
-          const vg = g.createRadialGradient(L.cx, L.cy, 50, L.cx, L.cy, (x1 - x0) * 0.75);
-          vg.addColorStop(0, 'rgba(255,255,230,0.08)');
-          vg.addColorStop(1, 'rgba(0,0,0,0.18)');
+          const vg = g.createRadialGradient(X(0), Y(0), 50, X(0), Y(0), (x1 - x0) * 0.6);
+          vg.addColorStop(0, 'rgba(255,255,230,0.07)');
+          vg.addColorStop(1, 'rgba(0,0,0,0.16)');
           g.fillStyle = vg;
           g.fillRect(x0, y0, x1 - x0, y1 - y0);
         }
         // lines
         g.strokeStyle = 'rgba(255,255,255,0.88)';
-        g.lineWidth = 2.5;
-        const rect = (ax, ay, bx, by) => { g.strokeRect(L.sx(ax), L.sy(ay), L.sx(bx) - L.sx(ax), L.sy(by) - L.sy(ay)); };
-        const ellipseW = (x, y, r, a0 = 0, a1 = Math.PI * 2) => { g.beginPath(); g.ellipse(L.sx(x), L.sy(y), r * L.sc, r * L.sc * TILT, 0, a0, a1); g.stroke(); };
+        g.lineWidth = Math.max(2, 2.5 * sc * 0.8);
+        const rect = (ax, ay, bx, by) => { g.strokeRect(X(ax), Y(ay), X(bx) - X(ax), Y(by) - Y(ay)); };
+        const ellipseW = (x, y, r, a0 = 0, a1 = Math.PI * 2) => { g.beginPath(); g.ellipse(X(x), Y(y), r * sc, r * sc * TILT, 0, a0, a1); g.stroke(); };
         rect(-F.HW, -F.HH, F.HW, F.HH);
-        g.beginPath(); g.moveTo(L.sx(0), L.sy(-F.HH)); g.lineTo(L.sx(0), L.sy(F.HH)); g.stroke();
-        ellipseW(0, 0, 80);
-        for (const s of [-1, 1]) {
-          rect(s < 0 ? -F.HW : F.HW - 150, -175, s < 0 ? -F.HW + 150 : F.HW, 175);
-          rect(s < 0 ? -F.HW : F.HW - 55, -115, s < 0 ? -F.HW + 55 : F.HW, 115);
-          ellipseW(s * (F.HW - 105), 0, 60, s < 0 ? -0.93 : Math.PI - 0.93 + 0, s < 0 ? 0.93 : Math.PI + 0.93);
+        g.beginPath(); g.moveTo(X(0), Y(-F.HH)); g.lineTo(X(0), Y(F.HH)); g.stroke();
+        ellipseW(0, 0, 115);
+        const BOX = 215, BOXW = 250, SIX = 75, SIXW = 140, SPOT = 150;
+        for (const sd of [-1, 1]) {
+          rect(sd < 0 ? -F.HW : F.HW - BOX, -BOXW, sd < 0 ? -F.HW + BOX : F.HW, BOXW);
+          rect(sd < 0 ? -F.HW : F.HW - SIX, -SIXW, sd < 0 ? -F.HW + SIX : F.HW, SIXW);
+          ellipseW(sd * (F.HW - SPOT), 0, 88, sd < 0 ? -0.82 : Math.PI - 0.82, sd < 0 ? 0.82 : Math.PI + 0.82);
           g.fillStyle = '#fff';
-          g.beginPath(); g.ellipse(L.sx(s * (F.HW - 105)), L.sy(0), 3, 2, 0, 0, Math.PI * 2); g.fill();
-          for (const cy of [-1, 1]) ellipseW(s * F.HW, cy * F.HH, 12, 0, Math.PI * 2);
+          g.beginPath(); g.ellipse(X(sd * (F.HW - SPOT)), Y(0), 3, 2, 0, 0, Math.PI * 2); g.fill();
+          for (const cy of [-1, 1]) ellipseW(sd * F.HW, cy * F.HH, 14, 0, Math.PI * 2);
         }
         g.fillStyle = '#fff';
-        g.beginPath(); g.ellipse(L.sx(0), L.sy(0), 3.5, 2.4, 0, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.ellipse(X(0), Y(0), 3.5, 2.4, 0, 0, Math.PI * 2); g.fill();
         // goal-line shadow strip inside the goals
         g.fillStyle = 'rgba(0,0,0,0.18)';
-        for (const s of [-1, 1]) {
-          const a = L.sx(s * F.HW), b = L.sx(s * (F.HW + F.GD));
-          g.fillRect(Math.min(a, b), L.sy(-F.GH), Math.abs(b - a), L.sy(F.GH) - L.sy(-F.GH));
+        for (const sd of [-1, 1]) {
+          const a = X(sd * F.HW), b = X(sd * (F.HW + F.GD));
+          g.fillRect(Math.min(a, b), Y(-F.GH), Math.abs(b - a), Y(F.GH) - Y(-F.GH));
         }
-      });
+      }
 
       // ---------- ball sprite ----------
       let ballImg = null, ballImgR = 0;
@@ -232,20 +245,37 @@
         const low = PP.settings.low;
         const F = st.field;
 
-        // layout
-        const hudH = Math.max(74, h * 0.115);
-        const margin = 34;
-        const fig = F.R * 1.25 * 3;
-        const sc = Math.min((w * 0.94) / (2 * (F.HW + F.GD) + 2 * margin), (h - hudH - 70 - fig) / (2 * F.HH * TILT + margin * 2));
-        Object.assign(L, { F, sc, hudH, margin: margin * sc, u: F.R * sc * 1.25, cx: w / 2 });
-        L.cy = hudH + 30 + fig * sc + F.HH * sc * TILT + margin * sc * 0.5;
-        L.sx = (x) => L.cx + x * L.sc;
-        L.sy = (y) => L.cy + y * L.sc * TILT;
-        L.margin = margin * sc;
+        // layout: fixed zoom, camera follows the ball
+        const hudH = 0; // no bar: the compact scoreboard floats over the pitch, top-left
+        const sc = Math.min(w / VIEW_W, h / (VIEW_W * 0.57)); // close broadcast camera; it follows the ball both ways
+        Object.assign(L, { F, sc, hudH, hMax: h, margin: 34 * sc, u: F.R * sc * 1.25, cx: w / 2, cy: h * 0.53 });
+        L.B = { x0: -F.HW - F.GD - 320, x1: F.HW + F.GD + 320, y0: -F.HH - 300, y1: F.HH + 230 };
+        {
+          const b = st.ball;
+          let tx = b.x + (b.vx || 0) * 0.35, ty = b.y + (b.vy || 0) * 0.2;
+          if (st.phase === 'intro' || st.phase === 'kickoff') { tx = 0; ty = 0; }
+          const B = L.B;
+          const lim = (v, a, c) => (a > c ? (a + c) / 2 : Math.min(c, Math.max(a, v)));
+          tx = lim(tx, B.x0 + L.cx / sc, B.x1 - (w - L.cx) / sc);
+          // vertically: show the whole pitch when it fits, otherwise follow the ball but never leave the pitch
+          const up = (L.cy - hudH) / (sc * TILT), down = (h - L.cy) / (sc * TILT);
+          ty = lim(ty, -F.HH - 70 + up, F.HH + 40 - down);
+          ty = lim(ty, B.y0 + up, B.y1 - down);
+          if (!cam.ok) { cam.x = tx; cam.y = ty; cam.ok = true; }
+          const k = 1 - Math.exp(-dt * (st.phase === 'play' ? 3.2 : 2));
+          cam.x += (tx - cam.x) * k;
+          cam.y += (ty - cam.y) * k;
+        }
+        L.sx = (x) => L.cx + (x - cam.x) * L.sc;
+        L.sy = (y) => L.cy + (y - cam.y) * L.sc * TILT;
 
         g.save();
         fx.apply(g, dt);
-        stadium.draw(g, w, h, `${Math.round(L.cx)}|${Math.round(L.cy)}|${Math.round(sc * 1000)}`);
+        paintWorld(F, sc, low);
+        g.fillStyle = '#0b1026';
+        g.fillRect(0, 0, w, h);
+        const ws = world.s;
+        g.drawImage(world.c, ((cam.x - L.B.x0) * sc - L.cx) * ws, ((cam.y - L.B.y0) * sc * TILT - L.cy) * ws, w * ws, h * ws, 0, 0, w, h);
         drawGoalBack(g, 0, low);
         drawGoalBack(g, 1, low);
 
@@ -270,11 +300,13 @@
           g.beginPath(); g.ellipse(x, y, L.u * 0.75, L.u * 0.27, 0, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,0.28)'; g.fill();
           if (e.kind === 'p') {
             const human = !st.full || e.p.c;
-            g.beginPath(); g.ellipse(x, y, L.u * 0.95, L.u * 0.36, 0, 0, Math.PI * 2);
-            g.strokeStyle = C.alpha(human ? '#ffffff' : teams.colors[e.p.team], human && st.full ? 0.95 : 0.6);
-            g.lineWidth = Math.max(human ? 2 : 1.5, L.u * (human ? 0.11 : 0.06));
-            if (human && st.full) { g.stroke(); g.strokeStyle = teams.colors[e.p.team]; g.lineWidth *= 0.5; }
-            g.stroke();
+            g.beginPath(); g.ellipse(x, y, L.u * 1.05, L.u * 0.4, 0, 0, Math.PI * 2);
+            if (human) {
+              g.strokeStyle = '#0b7285'; g.lineWidth = Math.max(4, L.u * 0.22); g.stroke();
+              g.strokeStyle = '#3bc9db'; g.lineWidth = Math.max(2.5, L.u * 0.14); g.stroke();
+            } else {
+              g.strokeStyle = C.alpha(teams.colors[e.p.team], 0.55); g.lineWidth = Math.max(1.5, L.u * 0.06); g.stroke();
+            }
             // a ring pulses out from the footballer a human just switched to
             const sw = clock - (switchAt.get(e.p.id) || -9);
             if (sw < 0.45) {
@@ -287,6 +319,7 @@
         const tags = [];
         for (const e of ents) {
           const x = L.sx(e.v.x), y = L.sy(e.v.y);
+          if (x < -L.u * 3 || x > w + L.u * 3 || y < -L.u * 4 || y > h + L.u * 4) continue; // off camera
           if (e.kind === 'b') { drawBall(g, e.v, dt, low); continue; }
           const sp = Math.hypot(e.v.vx, e.v.vy);
           e.v.walk += dt * (4 + sp / 30);
@@ -318,7 +351,7 @@
               g.fillStyle = p.st < 0.3 ? '#ff6b6b' : '#69db7c';
               g.fillRect(x - bw / 2, y + L.u * 0.72, bw * p.st, 3);
             }
-            if (meta) tags.push([meta.name, x, y - L.u * 3.15, teams.colors[p.team], st.full]);
+            if (meta) tags.push([meta.name, x, y - L.u * 3.1, meta.color || teams.colors[p.team], true]);
           } else {
             const k = e.k;
             const lk = looks('keeper' + k.team);
@@ -336,17 +369,21 @@
         drawGoalFront(g, 0);
         drawGoalFront(g, 1);
 
-        const tagSize = Math.max(11, L.u * 0.42);
+        const tagSize = Math.max(11, L.u * 0.36);
         for (const [name, x, y, col, arrow] of tags) {
-          draw.pill(g, name, x, y, tagSize, C.dark(col, 0.25), '#fff');
-          if (arrow) { // little pointer so you can find your player among the computer ones
-            g.beginPath(); g.moveTo(x - tagSize * 0.35, y + tagSize * 0.62); g.lineTo(x + tagSize * 0.35, y + tagSize * 0.62); g.lineTo(x, y + tagSize * 1.05); g.closePath();
-            g.fillStyle = C.dark(col, 0.25); g.fill();
+          const bob = PP.reducedMotion() ? 0 : Math.sin(clock * 5) * L.u * 0.08;
+          if (arrow) { // cyan pointer so you can find your player among the computer ones
+            const a = L.u * 0.32, ay = y + tagSize * 0.9 + bob;
+            g.beginPath(); g.moveTo(x - a, ay); g.lineTo(x + a, ay); g.lineTo(x, ay + a * 1.1); g.closePath();
+            g.fillStyle = '#3bc9db'; g.fill();
+            g.lineWidth = Math.max(1.5, L.u * 0.06); g.strokeStyle = '#fff'; g.stroke();
           }
+          draw.pill(g, name, x, y - tagSize * 0.1 + bob, tagSize, C.dark(col, 0.25), '#fff');
         }
 
         fx.draw(g, dt);
         drawFrontCrowd(g, w, h, low);
+        drawArrows(g, w, h);
         for (let i = pops.length - 1; i >= 0; i--) {
           const q = pops[i];
           const t = clock - q.t0;
@@ -358,7 +395,8 @@
         g.restore();
 
         drawOverlays(g, w, h);
-        drawHud(g, w, hudH);
+        drawHud(g, w);
+        drawMinimap(g, w, hudH);
       });
 
       function drawBall(g, v, dt, low) {
@@ -390,13 +428,73 @@
       }
 
       function drawFrontCrowd(g, w, h, low) {
+        // the first row of the near stand, cheering (only when the camera shows it)
         const s = Math.max(6, L.u * 0.42);
+        const base = L.sy(L.F.HH) + L.margin + s * 2.6;
+        if (base - s * 3 > h) return;
         const rnd = PP.rng(91);
-        for (let x = s; x < w; x += s * 2.3) {
+        const off = ((L.sx(0) % (s * 2.3)) + s * 2.3) % (s * 2.3);
+        for (let x = off - s * 2.3; x < w + s; x += s * 2.3) {
           const ph = rnd() * 6.28;
           const jump = low ? 0 : Math.max(0, Math.sin(clock * 14 + ph)) * cheer * s;
-          PP.crowdPerson(g, x, h - s * 0.4 - jump, s, rnd, true);
+          PP.crowdPerson(g, x, base - jump, s, rnd, true);
         }
+      }
+
+      /** Players controlled by a phone who are off camera: an arrow + name at the screen edge. */
+      function drawArrows(g, w, h) {
+        const pad = 26, top = L.hudH + pad;
+        for (const p of st.players) {
+          const ctrl = st.full ? p.c : p.id;
+          if (!ctrl) continue;
+          const x = L.sx(p.x), y = L.sy(p.y) - L.u;
+          if (x > 0 && x < w && y > L.hudH && y < h) continue;
+          const ex = Math.min(w - pad, Math.max(pad, x)), ey = Math.min(h - pad, Math.max(top, y));
+          const a = Math.atan2(y - ey, x - ex);
+          const col = teams.colors[p.team];
+          g.save();
+          g.translate(ex, ey);
+          g.rotate(a);
+          g.beginPath(); g.moveTo(14, 0); g.lineTo(-6, -10); g.lineTo(-6, 10); g.closePath();
+          g.fillStyle = col; g.fill();
+          g.lineWidth = 2; g.strokeStyle = '#fff'; g.stroke();
+          g.restore();
+          const nx = ex - Math.cos(a) * 30, ny = ey - Math.sin(a) * 22;
+          draw.pill(g, api.player(ctrl).name, nx, ny, 12, C.dark(col, 0.25), '#fff');
+        }
+      }
+
+      /** Small map of the whole pitch with everyone on it and the camera's view. */
+      function drawMinimap(g, w, hudH) {
+        const F = L.F;
+        const mw = Math.min(230, w * 0.15), mh = mw * (F.HH / F.HW);
+        const x0 = w - mw - 14, y0 = hudH + 12;
+        const mx = (x) => x0 + ((x + F.HW) / (2 * F.HW)) * mw, my = (y) => y0 + ((y + F.HH) / (2 * F.HH)) * mh;
+        g.fillStyle = 'rgba(20,60,30,0.72)';
+        g.fillRect(x0 - 3, y0 - 3, mw + 6, mh + 6);
+        g.strokeStyle = 'rgba(255,255,255,0.7)';
+        g.lineWidth = 1;
+        g.strokeRect(x0, y0, mw, mh);
+        g.beginPath(); g.moveTo(mx(0), y0); g.lineTo(mx(0), y0 + mh); g.stroke();
+        g.fillStyle = 'rgba(255,255,255,0.85)';
+        g.fillRect(x0 - 4, my(-F.GH), 3, my(F.GH) - my(-F.GH));
+        g.fillRect(x0 + mw + 1, my(-F.GH), 3, my(F.GH) - my(-F.GH));
+        // camera view
+        const vx0 = cam.x - L.cx / L.sc, vx1 = cam.x + (w - L.cx) / L.sc;
+        const vy0 = cam.y - (L.cy - hudH) / (L.sc * TILT), vy1 = cam.y + (L.hMax - L.cy) / (L.sc * TILT);
+        g.strokeStyle = 'rgba(255,255,255,0.35)';
+        g.strokeRect(mx(Math.max(-F.HW, vx0)), my(Math.max(-F.HH, vy0)), mx(Math.min(F.HW, vx1)) - mx(Math.max(-F.HW, vx0)), my(Math.min(F.HH, vy1)) - my(Math.max(-F.HH, vy0)));
+        for (const k of st.keepers) {
+          g.beginPath(); g.arc(mx(k.x), my(k.y), 3, 0, Math.PI * 2); g.fillStyle = KEEPER_KIT[k.team].shirt; g.fill();
+        }
+        for (const p of st.players) {
+          const human = st.full ? !!p.c : true;
+          g.beginPath(); g.arc(mx(p.x), my(p.y), human ? 4.5 : 3.2, 0, Math.PI * 2);
+          g.fillStyle = teams.colors[p.team]; g.fill();
+          if (human) { g.lineWidth = 1.5; g.strokeStyle = '#fff'; g.stroke(); }
+        }
+        g.beginPath(); g.arc(mx(st.ball.x), my(st.ball.y), 3, 0, Math.PI * 2);
+        g.fillStyle = '#fff'; g.fill(); g.lineWidth = 1; g.strokeStyle = '#111'; g.stroke();
       }
 
       function drawOverlays(g, w, h) {
@@ -446,45 +544,37 @@
         }
       }
 
-      function drawHud(g, w, hudH) {
-        g.fillStyle = 'rgba(8,10,25,0.85)';
-        g.fillRect(0, 0, w, hudH);
-        const cy = hudH * 0.42;
-        const size = Math.min(34, hudH * 0.4);
-        // clock
+      /** Compact TV scoreboard, top-left: [RED 1] [0 BLUE] with the clock under it. */
+      function drawHud(g, w) {
+        const sz = Math.max(16, Math.min(30, w * 0.017));
+        const x0 = 16, y0 = 14, hh = sz * 1.5;
+        g.font = `900 ${sz * 0.62}px ui-rounded, "Segoe UI", system-ui, sans-serif`;
+        const lw = Math.max(...[0, 1].map((t) => g.measureText(teams.names[t].toUpperCase()).width)) + sz * 0.9;
+        const sw = sz * 1.45;
+        let x = x0;
+        [0, 1].forEach((t) => {
+          const col = teams.colors[t];
+          const name = teams.names[t].toUpperCase();
+          const nameFirst = t === 0;
+          const nx = nameFirst ? x : x + sw, scx = nameFirst ? x + lw : x;
+          draw.roundRect(g, nx, y0, lw, hh, 6); g.fillStyle = col; g.fill();
+          draw.text(g, name, nx + lw / 2, y0 + hh / 2, sz * 0.62, '#fff', 'center', 900);
+          g.fillStyle = '#f8f9fa'; g.fillRect(scx, y0, sw, hh);
+          draw.text(g, String(st.score[t]), scx + sw / 2, y0 + hh / 2, sz * 0.95, '#1b1f3b', 'center', 900);
+          if (st.poss === t) { g.fillStyle = col; g.fillRect(scx, y0 + hh - 4, sw, 4); }
+          x += lw + sw + (t === 0 ? 3 : 0);
+        });
+        // clock under the score
         const secs = Math.ceil(st.clock);
         const clockTxt = st.golden ? 'GOLDEN GOAL' : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-        g.font = `900 ${size * 0.62}px ui-rounded, "Segoe UI", system-ui, sans-serif`;
-        const cw = Math.max(90, g.measureText(clockTxt).width + 30);
-        draw.roundRect(g, w / 2 - cw / 2, cy - size * 0.55, cw, size * 1.1, 10);
-        g.fillStyle = st.golden ? C.alpha('#f59f00', 0.6 + 0.4 * Math.sin(clock * 6)) : '#212544';
+        g.font = `900 ${sz * 0.6}px ui-rounded, "Segoe UI", system-ui, sans-serif`;
+        const cw = g.measureText(clockTxt).width + sz * 1.1;
+        const cx = x0 + lw + sw + 1.5 - cw / 2;
+        draw.roundRect(g, cx, y0 + hh + 5, cw, hh * 0.85, 7);
+        g.fillStyle = st.golden ? C.alpha('#f59f00', 0.7 + 0.3 * Math.sin(clock * 6)) : 'rgba(15,18,40,0.85)';
         g.fill();
-        draw.text(g, clockTxt, w / 2, cy, size * 0.62, st.golden ? '#1b1300' : st.clock < 15 ? '#ff8787' : '#fff', 'center', 900);
-        // team blocks
-        [0, 1].forEach((t) => {
-          const s = t === 0 ? -1 : 1;
-          const col = teams.colors[t];
-          const x = w / 2 + s * (cw / 2 + 12);
-          const label = `${teams.names[t].toUpperCase()}`;
-          g.font = `900 ${size * 0.6}px ui-rounded, "Segoe UI", system-ui, sans-serif`;
-          const lw = g.measureText(label).width + 30;
-          const bw = lw + size * 1.6;
-          const bx = s < 0 ? x - bw : x;
-          draw.roundRect(g, bx, cy - size * 0.55, bw, size * 1.1, 10);
-          g.fillStyle = col;
-          g.fill();
-          const scoreX = s < 0 ? bx + bw - size * 0.75 : bx + size * 0.75;
-          const nameX = s < 0 ? bx + lw / 2 + 4 : bx + bw - lw / 2 - 4;
-          draw.text(g, label, nameX, cy, size * 0.6, '#fff', 'center', 900);
-          g.fillStyle = 'rgba(0,0,0,0.3)';
-          g.fillRect(s < 0 ? bx + bw - size * 1.5 : bx, cy - size * 0.55, size * 1.5, size * 1.1);
-          draw.text(g, String(st.score[t]), scoreX, cy, size * 0.85, '#fff', 'center', 900);
-          if (st.poss === t) { // possession dot
-            g.beginPath(); g.arc(s < 0 ? bx - 10 : bx + bw + 10, cy, 5, 0, Math.PI * 2); g.fillStyle = '#fff'; g.fill();
-          }
-          const names = st.players.filter((p) => p.team === t && (st.full ? p.c : true)).map((p) => api.player(st.full ? p.c : p.id).name).join(' · ');
-          draw.text(g, names, s < 0 ? bx + bw / 2 : bx + bw / 2, hudH * 0.86, 12, C.light(col, 0.4));
-        });
+        draw.text(g, clockTxt, cx + cw / 2, y0 + hh + 5 + hh * 0.425, sz * 0.6, st.golden ? '#1b1300' : st.clock < 15 ? '#ff8787' : '#a5f3fc', 'center', 900);
+        if (st.size) draw.text(g, `${st.size}-a-side`, x0 + 2, y0 + hh * 2.15 + 10, sz * 0.45, 'rgba(255,255,255,0.75)', 'left', 800);
       }
 
       return {

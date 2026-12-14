@@ -6,7 +6,8 @@
  * Phone: joystick + DASH + THROW (only works while you hold the bomb).
  * The holder runs a little faster. You can't pass it straight back to the person who gave it to you.
  */
-const { ts, r1, clamp } = require('./util');
+const { ts, r1, clamp, botLevel, levelOption, fillOption } = require('./util');
+const DASH_CD = 0.9;
 const phys = require('../kit/phys');
 
 const W = 1280, H = 720, PR = 20;
@@ -19,6 +20,7 @@ class Potato {
   constructor(ctx) {
     this.ctx = ctx;
     const fill = Number(ctx.options.cpu) || 0;
+    this.lvl = botLevel(ctx.options);
     this.fuseMin = ctx.options.fuse === 'short' ? 7 : ctx.options.fuse === 'long' ? 16 : 11;
     this.ps = ctx.players.map((p) => this.newPlayer(p.id, false));
     for (let i = 0; this.ps.length < fill; i++) {
@@ -85,9 +87,9 @@ class Potato {
 
   dash(p) {
     if (this.phase !== 'play' || !p.alive || p.dashCd > 0) return;
-    p.dashCd = 1.6; p.dashT = 0.22;
+    p.dashCd = DASH_CD; p.dashT = 0.22;
     p.vx = p.fx * 620; p.vy = p.fy * 620;
-    if (!p.cpu) this.ctx.cooldown(p.id, 'dash', 1.6);
+    if (!p.cpu) this.ctx.cooldown(p.id, 'dash', DASH_CD);
     this.events.push({ e: 'dash', id: p.id });
   }
   throwBomb(p) {
@@ -204,8 +206,9 @@ class Potato {
       if (tgt) {
         const dx = tgt.x + tgt.vx * 0.3 - p.x, dy = tgt.y + tgt.vy * 0.3 - p.y, d = Math.hypot(dx, dy) || 1;
         p.jx = dx / d; p.jy = dy / d; p.fx = p.jx; p.fy = p.jy;
-        if (d < 150 && Math.random() < 0.06) this.dash(p);
-        else if (d < 260 && this.fuse < 3 && Math.random() < 0.05) this.throwBomb(p);
+        p.jx *= this.lvl.speed; p.jy *= this.lvl.speed;
+        if (d < 150 && Math.random() < 0.06 * this.lvl.k) this.dash(p);
+        else if (d < 260 && this.fuse < 3 && Math.random() < 0.05 * this.lvl.k) this.throwBomb(p);
       }
       return;
     }
@@ -213,7 +216,7 @@ class Potato {
     const danger = this.holder || this.ball;
     if (!danger) { p.jx = p.jy = 0; return; }
     if (ai.t <= 0) {
-      ai.t = 0.25 + Math.random() * 0.25;
+      ai.t = (0.25 + Math.random() * 0.25) * this.lvl.think;
       // pick the open spot farthest from the danger
       let best = null, bs = -Infinity;
       for (let k = 0; k < 10; k++) {
@@ -224,9 +227,9 @@ class Potato {
       [ai.tx, ai.ty] = best;
     }
     const dx = ai.tx - p.x, dy = ai.ty - p.y, d = Math.hypot(dx, dy) || 1;
-    p.jx = (dx / d) * Math.min(1, d / 40); p.jy = (dy / d) * Math.min(1, d / 40);
+    p.jx = (dx / d) * Math.min(1, d / 40) * this.lvl.speed; p.jy = (dy / d) * Math.min(1, d / 40) * this.lvl.speed;
     const dd = Math.hypot(danger.x - p.x, danger.y - p.y);
-    if (dd < 110 && Math.random() < 0.05) { p.fx = (p.x - danger.x) / (dd || 1); p.fy = (p.y - danger.y) / (dd || 1); this.dash(p); }
+    if (dd < 110 && Math.random() < 0.05 * this.lvl.k) { p.fx = (p.x - danger.x) / (dd || 1); p.fy = (p.y - danger.y) / (dd || 1); this.dash(p); }
   }
 
   state() {
@@ -280,7 +283,8 @@ module.exports = {
   teams: null,
   options: [
     { id: 'fuse', label: 'Fuse', def: 'normal', choices: [{ v: 'short', label: 'Short (panic!)' }, { v: 'normal', label: 'Normal' }, { v: 'long', label: 'Long' }] },
-    { id: 'cpu', label: 'Computer players', def: 4, choices: [{ v: 0, label: 'None' }, { v: 4, label: 'Fill to 4' }, { v: 6, label: 'Fill to 6' }] },
+    fillOption('cpu', 'Computer players', [3, 4, 6], 4),
+    levelOption(),
   ],
   create: (ctx) => new Potato(ctx),
 };

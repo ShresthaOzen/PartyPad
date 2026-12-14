@@ -8,7 +8,7 @@
  *
  * World: 15 x 11 tiles; positions are in tile units (tile centre = i + 0.5).
  */
-const { ts, r1, shuffle } = require('./util');
+const { ts, r1, shuffle, botLevel, levelOption, fillOption } = require('./util');
 
 const COLS = 15, ROWS = 11;
 const FUSE = 2.4, FLAME_T = 0.55;
@@ -26,6 +26,7 @@ class Bombs {
     this.target = Number(ctx.options.wins) || 3;
     this.density = ctx.options.bricks === 'few' ? 0.5 : ctx.options.bricks === 'lots' ? 0.85 : 0.7;
     const fill = Number(ctx.options.cpu) || 0;
+    this.lvl = botLevel(ctx.options);
     this.ps = ctx.players.map((p) => this.newPlayer(p.id, false));
     for (let i = 0; this.ps.length < Math.min(8, fill); i++) {
       const c = this.newPlayer('cpu' + i, true);
@@ -261,7 +262,7 @@ class Bombs {
     p.moving = !!(dx || dy);
     if (!p.moving) return;
     p.dir = dx > 0 ? 'r' : dx < 0 ? 'l' : dy > 0 ? 'd' : 'u';
-    let dist = (BASE_SPEED + p.speed * 0.55) * dt;
+    let dist = (BASE_SPEED + p.speed * 0.55) * dt * (p.cpu ? this.lvl.speed : 1);
     const cx = Math.floor(p.x), cy = Math.floor(p.y);
     // leave the pass-through bomb once we're off its tile
     if (p.pass && (!this.bombs.includes(p.pass) || Math.hypot(p.pass.x - p.x, p.pass.y - p.y) > 0.75)) p.pass = null;
@@ -346,7 +347,7 @@ class Bombs {
     ai.t -= dt;
     const here = this.tile(p.x, p.y);
     if (ai.t <= 0) {
-      ai.t = 0.12;
+      ai.t = 0.12 * this.lvl.think;
       const danger = this.danger();
       let plan = null;
       if (danger.has(here)) {
@@ -355,7 +356,7 @@ class Bombs {
         const enemyNear = this.ps.some((o) => o !== p && o.alive && this.lineHit(here, this.tile(o.x, o.y), p.fire));
         const brickNext = Object.values(DIRS).some(([dx, dy]) => this.grid[here + dy * COLS + dx] === BRICK);
         const mine = this.bombs.filter((b) => b.owner === p.id).length;
-        if ((enemyNear || brickNext) && mine < p.maxBombs && Math.random() < 0.6) {
+        if ((enemyNear || brickNext) && mine < p.maxBombs && Math.random() < 0.6 * this.lvl.k) {
           // only bomb if there is a way out afterwards
           const fake = { tile: here, fire: p.fire };
           this.bombs.push(fake);
@@ -444,7 +445,8 @@ module.exports = {
   options: [
     { id: 'wins', label: 'Rounds to win', def: 3, choices: [{ v: 2, label: '2' }, { v: 3, label: '3' }, { v: 5, label: '5' }] },
     { id: 'bricks', label: 'Bricks', def: 'normal', choices: [{ v: 'few', label: 'Few' }, { v: 'normal', label: 'Normal' }, { v: 'lots', label: 'Lots' }] },
-    { id: 'cpu', label: 'Computer bombers', def: 4, choices: [{ v: 0, label: 'None' }, { v: 2, label: 'Fill to 2' }, { v: 4, label: 'Fill to 4' }] },
+    fillOption('cpu', 'Computer bombers', [2, 3, 4], 4),
+    levelOption(),
   ],
   create: (ctx) => new Bombs(ctx),
   _test: { COLS, ROWS },

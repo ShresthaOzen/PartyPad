@@ -86,8 +86,8 @@ class Hockey {
     if (Math.hypot(dx, dy) < 0.2) { dx = this.puck.x - m.x; dy = this.puck.y - m.y; }
     const d = Math.hypot(dx, dy) || 1;
     m.vx = (dx / d) * SMASH_V; m.vy = (dy / d) * SMASH_V;
-    m.smashT = 0.14; m.smashCd = 0.9;
-    if (!m.cpu) this.ctx.cooldown(m.id, 'smash', 0.9);
+    m.smashT = 0.14; m.smashCd = 0.55;
+    if (!m.cpu) this.ctx.cooldown(m.id, 'smash', 0.55);
     this.events.push({ e: 'smash', id: m.id });
   }
 
@@ -238,7 +238,7 @@ module.exports = {
   options: [
     { id: 'goals', label: 'First to', def: 7, choices: [{ v: 5, label: '5 goals' }, { v: 7, label: '7 goals' }, { v: 10, label: '10 goals' }] },
     { id: 'time', label: 'Time limit', def: 180, choices: [{ v: 120, label: '2 min' }, { v: 180, label: '3 min' }, { v: 300, label: '5 min' }] },
-    { id: 'cpu', label: 'Computer skill', def: 'normal', choices: [{ v: 'easy', label: 'Easy' }, { v: 'normal', label: 'Normal' }, { v: 'hard', label: 'Hard' }] },
+    { id: 'cpu', label: 'Computer level', def: 'normal', choices: [{ v: 'easy', label: 'Easy' }, { v: 'normal', label: 'Normal' }, { v: 'hard', label: 'Hard' }] },
   ],
   create: (ctx) => new Hockey(ctx),
 };

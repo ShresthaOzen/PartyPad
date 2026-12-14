@@ -4,7 +4,7 @@
  * Free-for-all or Red vs Blue teams. Three characters with different weight/speed.
  * Built on the shared kit: pad controller, physics helpers, setup options.
  */
-const { ts, r1, clamp } = require('./util');
+const { ts, r1, clamp, botLevel, levelOption, fillOption } = require('./util');
 const phys = require('../kit/phys');
 
 const R0 = 330; // starting platform radius
@@ -16,11 +16,13 @@ const SHRINK_END = 40;
 const ROUND_MAX = 55;
 
 const CHARACTERS = [
-  { id: 'brawler', name: 'Brawler', icon: '🥊', desc: 'All-rounder', m: 1.0, acc: 1100, maxv: 430, dash: 620, cd: 1.5 },
-  { id: 'tank', name: 'Tank', icon: '🛡️', desc: 'Heavy, hard to move', m: 1.6, acc: 900, maxv: 360, dash: 540, cd: 1.8 },
-  { id: 'zippy', name: 'Zippy', icon: '⚡', desc: 'Fast but light', m: 0.75, acc: 1350, maxv: 500, dash: 720, cd: 1.2 },
+  { id: 'brawler', name: 'Brawler', icon: '🥊', desc: 'All-rounder', m: 1.0, acc: 1100, maxv: 430, dash: 620, cd: 0.9 },
+  { id: 'tank', name: 'Tank', icon: '🛡️', desc: 'Heavy, hard to move', m: 1.6, acc: 900, maxv: 360, dash: 540, cd: 1.1 },
+  { id: 'zippy', name: 'Zippy', icon: '⚡', desc: 'Fast but light', m: 0.75, acc: 1350, maxv: 500, dash: 720, cd: 0.7 },
 ];
 const CHAR = Object.fromEntries(CHARACTERS.map((c) => [c.id, c]));
+const BOT_NAMES = ['Bot Bheem', 'Bot Maya', 'Bot Tashi', 'Bot Kiran', 'Bot Nima', 'Bot Sita'];
+const BOT_COLORS = ['#adb5bd', '#ffa94d', '#a9e34b', '#e599f7', '#66d9e8', '#ffd43b'];
 
 class Sumo {
   constructor(ctx) {
@@ -28,16 +30,25 @@ class Sumo {
     this.target = Number(ctx.options.wins) || 3;
     this.teamMode = !!ctx.teams;
     this.maxRounds = this.target * 3;
-    this.ps = ctx.players.map((p) => {
-      const c = CHAR[p.char] || CHARACTERS[0];
-      return {
-        id: p.id, team: this.teamMode ? p.team : null, char: c,
+    this.lvl = botLevel(ctx.options);
+    const mk = (id, team, c, cpu) => ({
+        id, team, char: c, cpu,
         x: 0, y: 0, vx: 0, vy: 0, r: PR, m: c.m,
         jx: 0, jy: 0, ax: 1, ay: 0,
         alive: true, fall: 0, cd: 0, dashT: 0,
-        wins: 0, rp: 0, out: 0,
-      };
+        wins: 0, rp: 0, out: 0, ai: { t: 0 },
     });
+    this.ps = ctx.players.map((p) => mk(p.id, this.teamMode ? p.team : null, CHAR[p.char] || CHARACTERS[0], false));
+    // computer wrestlers: fill up to the chosen size (a lone player always gets at least one opponent)
+    const fill = Math.max(Number(ctx.options.cpu) || 0, this.ps.length < 2 ? 2 : 0);
+    for (let i = 0; this.ps.length < Math.min(8, fill); i++) {
+      let team = null;
+      if (this.teamMode) { const red = this.ps.filter((q) => q.team === 0).length; team = red <= this.ps.length - red ? 0 : 1; }
+      const b = mk('cpu' + i, team, CHARACTERS[(i + 1) % 3], true);
+      b.name = BOT_NAMES[i % BOT_NAMES.length];
+      b.color = BOT_COLORS[i % BOT_COLORS.length];
+      this.ps.push(b);
+    }
     this.byId = new Map(this.ps.map((p) => [p.id, p]));
     this.teamWins = this.teamMode ? new Array(ctx.teams.count).fill(0) : null;
     this.round = 0;
@@ -57,6 +68,8 @@ class Sumo {
 
   /** Same pad layout every time; only the hint text changes (the phone keeps held buttons). */
   padUi(pid, hint) {
+    const p = this.byId && this.byId.get(pid);
+    if (p && p.cpu) return;
     this.ctx.ui(pid, {
       mode: 'pad',
       stick: true,
@@ -106,16 +119,56 @@ class Sumo {
       p.jy = y;
       const m = Math.hypot(x, y);
       if (m > 0.2) { p.ax = x / m; p.ay = y / m; }
-    } else if (d.b === 'dash' && d.p !== 0) {
-      if (this.phase === 'play' && p.alive && p.cd <= 0) {
-        p.vx += p.ax * p.char.dash;
-        p.vy += p.ay * p.char.dash;
-        p.cd = p.char.cd;
-        p.dashT = 0.22;
-        this.ctx.cooldown(pid, 'dash', p.char.cd);
-        this.events.push({ e: 'dash', id: pid });
+    } else if (d.b === 'dash' && d.p !== 0) this.dash(p);
+  }
+
+  dash(p) {
+    if (this.phase !== 'play' || !p.alive || p.cd > 0) return;
+    p.vx += p.ax * p.char.dash;
+    p.vy += p.ay * p.char.dash;
+    p.cd = p.char.cd;
+    p.dashT = 0.22;
+    if (!p.cpu) this.ctx.cooldown(p.id, 'dash', p.char.cd);
+    this.events.push({ e: 'dash', id: p.id });
+  }
+
+  buzz(id, pattern) { const p = this.byId.get(id); if (p && !p.cpu) this.ctx.buzz(id, pattern); }
+
+  /** Computer wrestler: get between a rival and the middle, then shove (and dash) them outwards. */
+  think(p, dt) {
+    const ai = p.ai;
+    ai.t -= dt;
+    const L = this.lvl;
+    if (ai.t <= 0) {
+      ai.t = (0.12 + Math.random() * 0.1) * L.think;
+      let best = null, bd = Infinity;
+      for (const o of this.ps) {
+        if (o === p || !o.alive || (this.teamMode && o.team === p.team)) continue;
+        const d = Math.hypot(o.x - p.x, o.y - p.y) - Math.hypot(o.x, o.y) * 0.4; // prefer rivals near the edge
+        if (d < bd) { bd = d; best = o; }
+      }
+      ai.target = best ? best.id : null;
+    }
+    const o = ai.target ? this.byId.get(ai.target) : null;
+    const myR = Math.hypot(p.x, p.y);
+    let tx = 0, ty = 0;
+    if (myR > this.arenaR - 70 - (1 - L.k) * 30) { tx = -p.x; ty = -p.y; } // too close to the edge: back to the middle
+    else if (o && o.alive) {
+      const oR = Math.hypot(o.x, o.y) || 1;
+      const ox = o.x / oR, oy = o.y / oR; // the rival's way out
+      const bx = o.x - ox * PR * 2.6, by = o.y - oy * PR * 2.6; // spot between the rival and the middle
+      const behind = Math.hypot(bx - p.x, by - p.y) < PR * 1.6 || ((p.x - o.x) * ox + (p.y - o.y) * oy) < -PR;
+      if (behind) { tx = o.x - p.x; ty = o.y - p.y; } else { tx = bx - p.x; ty = by - p.y; }
+      const dist = Math.hypot(o.x - p.x, o.y - p.y);
+      if (behind && dist < PR * 4.5 && p.cd <= 0 && Math.random() < 0.12 * L.k) {
+        p.ax = (o.x - p.x) / (dist || 1); p.ay = (o.y - p.y) / (dist || 1);
+        this.dash(p);
       }
     }
+    const m = Math.hypot(tx, ty);
+    p.jx = m > 4 ? (tx / m) * L.speed : 0;
+    p.jy = m > 4 ? (ty / m) * L.speed : 0;
+    if (m > 4 && p.dashT <= 0) { p.ax = tx / m; p.ay = ty / m; }
   }
 
   tick(dt) {
@@ -151,7 +204,8 @@ class Sumo {
     for (let s = 0; s < sub; s++) {
       for (const p of this.ps) {
         if (!p.alive) continue;
-        const live = this.ctx.isConnected(p.id);
+        if (p.cpu && s === 0) this.think(p, dt);
+        const live = p.cpu || this.ctx.isConnected(p.id);
         p.vx += (live ? p.jx : 0) * p.char.acc * h;
         p.vy += (live ? p.jy : 0) * p.char.acc * h;
         phys.damp(p, DAMP, h);
@@ -182,7 +236,7 @@ class Sumo {
       }
     }
     if (bump > 60) this.events.push({ e: 'bump', s: r1(Math.min(bump, 900)) });
-    for (const id of hit) this.ctx.buzz(id, 35);
+    for (const id of hit) this.buzz(id, 35);
 
     for (const p of this.ps) {
       p.cd = Math.max(0, p.cd - dt);
@@ -196,7 +250,7 @@ class Sumo {
       if (p.alive && Math.hypot(p.x, p.y) > this.arenaR + PR * 0.35) {
         p.alive = false;
         p.out = ++this.outCount;
-        this.ctx.buzz(p.id, [120, 60, 200]);
+        this.buzz(p.id, [120, 60, 200]);
         this.padUi(p.id, '💥 You fell off! Next round soon…');
         this.events.push({ e: 'out', id: p.id });
       }
@@ -231,14 +285,14 @@ class Sumo {
       this.teamWins[w]++;
       this.winner = w;
       for (const p of this.ps) {
-        if (p.team === w) { p.wins++; this.ctx.buzz(p.id, [40, 40, 40]); }
+        if (p.team === w) { p.wins++; this.buzz(p.id, [40, 40, 40]); }
         p.rp += p.alive ? n : p.out;
       }
     } else {
       if (w) {
         w.wins++;
         this.winner = w.id;
-        this.ctx.buzz(w.id, [40, 40, 40]);
+        this.buzz(w.id, [40, 40, 40]);
       }
       for (const p of this.ps) p.rp += p === w ? n : p.alive ? n - 1 : p.out;
     }
@@ -256,7 +310,7 @@ class Sumo {
       winner: this.winner,
       teamWins: this.teamWins,
       players: this.ps.map((p) => ({
-        id: p.id,
+        id: p.id, cpu: p.cpu, name: p.name, color: p.color,
         x: r1(p.x), y: r1(p.y),
         alive: p.alive,
         fall: r1(p.fall),
@@ -273,7 +327,7 @@ class Sumo {
 
   results() {
     return this.ps
-      .slice()
+      .filter((p) => !p.cpu)
       .sort((a, b) => b.wins - a.wins || b.rp - a.rp)
       .map((p) => ({
         id: p.id,
@@ -290,7 +344,7 @@ module.exports = {
   icon: '🥊',
   desc: 'Bump your friends off the shrinking platform. Free-for-all or teams.',
   controls: 'Joystick + dash',
-  min: 2,
+  min: 1,
   max: 8,
   howTo: [
     'Push other players off the platform.',
@@ -318,6 +372,8 @@ module.exports = {
       { v: 'rooftop', label: 'Kathmandu Rooftop' },
       { v: 'volcano', label: 'Volcano Island' },
     ] },
+    fillOption('cpu', 'Computer wrestlers', [2, 4, 6], 0),
+    levelOption(),
   ],
   create: (ctx) => new Sumo(ctx),
 };
